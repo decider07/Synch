@@ -1,0 +1,12 @@
+{
+  "id": "com.cytv.receiver.webos",
+  "version": "1.0.0",
+  "vendor": "CYTV",
+  "type": "web",
+  "main": "index.html",
+  "title": "CYTV Receiver",
+  "icon": "icon.png",
+  "largeIcon": "largeIcon.png",
+  "disableBackHistoryAPI": true,
+  "requiredPermissions": ["time.query", "activity.operation"]
+}

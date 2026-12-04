@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>CYTV Web TV Receiver (Tizen / webOS / VIDAA)</title>
+  <style>
+    html, body { margin:0; padding:0; width:100vw; height:100vh; background:#070B12; color:#fff; font-family:system-ui,sans-serif; overflow:hidden; }
+    #stage { position:relative; width:100%; height:100%; display:flex; align-items:center; justify-content:center; }
+    #media-container { display:flex; align-items:center; justify-content:center; transition:transform 160ms ease; }
+    #media-container video, #media-container img { width:100%; height:100%; }
+    #audio-card { display:none; text-align:center; padding:32px; }
+    #canvas { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+    #laser { position:absolute; width:24px; height:24px; border-radius:50%; background:radial-gradient(circle,#ff2d55 35%,rgba(255,45,85,.15) 75%); transform:translate(-50%,-50%); display:none; }
+    #status { position:fixed; bottom:14px; left:18px; font-size:13px; color:#94a3b8; }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <div id="media-container">
+      <video id="vid" autoplay playsinline style="display:none"></video>
+      <img id="pic" style="display:none" alt="" />
+      <audio id="aud" autoplay style="display:none"></audio>
+      <div id="audio-card"><h2 id="aud-title"></h2><p id="aud-sub"></p></div>
+    </div>
+    <canvas id="canvas"></canvas>
+    <div id="laser"></div>
+  </div>
+  <div id="status">CYTV Web TV Receiver Ready (:8765)</div>
+  <script type="module">
+    import { createInitialWebReceiverState, reduceWebReceiverMessage, computeCssTransformAndFit } from '../web-shared/dist/receiverEngine.js';
+    let state = createInitialWebReceiverState();
+    const vid = document.getElementById('vid'), pic = document.getElementById('pic'), aud = document.getElementById('aud');
+    const audioCard = document.getElementById('audio-card'), container = document.getElementById('media-container');
+    const canvas = document.getElementById('canvas'), ctx = canvas.getContext('2d'), laser = document.getElementById('laser');
+    const statusEl = document.getElementById('status');
+
+    function resize() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; render(); }
+    window.addEventListener('resize', resize); resize();
+    vid.onended = () => { state = reduceWebReceiverMessage(state, { type: 'MediaControl', action: 'NEXT' }); render(); };
+    aud.onended = () => { state = reduceWebReceiverMessage(state, { type: 'MediaControl', action: 'NEXT' }); render(); };
+
+    function render() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      for (const s of state.strokes) {
+        if (!s.points.length) continue;
+        ctx.beginPath();
+        ctx.strokeStyle = s.isEraser ? '#070B12' : s.colorHex;
+        ctx.lineWidth = s.widthPx; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        ctx.moveTo(s.points[0].x * canvas.width, s.points[0].y * canvas.height);
+        for (let i = 1; i < s.points.length; i++) ctx.lineTo(s.points[i].x * canvas.width, s.points[i].y * canvas.height);
+        ctx.stroke();
+      }
+      laser.style.display = state.laser.visible ? 'block' : 'none';
+      laser.style.left = (state.laser.x * 100) + 'vw';
+      laser.style.top = (state.laser.y * 100) + 'vh';
+
+      const fit = computeCssTransformAndFit(state.rotationDegrees, state.aspectMode, window.innerWidth, window.innerHeight);
+      container.style.width = fit.boxWidthPx + 'px';
+      container.style.height = fit.boxHeightPx + 'px';
+      container.style.transform = fit.transformCss;
+
+      const item = state.queue[state.currentIndex];
+      vid.style.display = 'none'; pic.style.display = 'none'; audioCard.style.display = 'none';
+      if (state.overlayMode === 'MEDIA' && item) {
+        if (item.kind === 'VIDEO') {
+          vid.style.display = 'block'; vid.style.objectFit = fit.objectFit;
+          if (vid.src !== item.url) vid.src = item.url;
+          state.isPlaying ? vid.play().catch(()=>{}) : vid.pause();
+        } else if (item.kind === 'PHOTO') {
+          pic.style.display = 'block'; pic.style.objectFit = fit.objectFit; pic.src = item.url;
+        } else {
+          audioCard.style.display = 'block';
+          document.getElementById('aud-title').textContent = item.title;
+          document.getElementById('aud-sub').textContent = `${state.currentIndex + 1} of ${state.queue.length}`;
+          if (aud.src !== item.url) aud.src = item.url;
+          state.isPlaying ? aud.play().catch(()=>{}) : aud.pause();
+        }
+      }
+    }
+
+    // Back / Return key handler across Tizen (10009), webOS (461), and standard Escape/Backspace
+    window.addEventListener('keydown', (e) => {
+      if (e.keyCode === 10009 || e.keyCode === 461 || e.key === 'Escape') {
+        if (window.tizen) window.tizen.application.getCurrentApplication().exit();
+        else if (window.webOS) window.webOS.platformBack();
+      }
+    });
+
+    const wsUrl = (location.protocol === 'https:' ? 'wss://' : 'ws://') + (location.host || '127.0.0.1:8765') + '/ws';
+    const ws = new WebSocket(wsUrl);
+    ws.onopen = () => statusEl.textContent = 'CYTV Connected (' + wsUrl + ')';
+    ws.onmessage = (ev) => { state = reduceWebReceiverMessage(state, JSON.parse(ev.data)); render(); };
+  </script>
+</body>
+</html>

@@ -1,0 +1,37 @@
+package com.cytv.receiver
+
+import com.cytv.remote.shared.protocol.AspectMode
+import com.cytv.remote.shared.protocol.MediaControlAction
+import com.cytv.remote.shared.protocol.MediaKind
+import com.cytv.remote.shared.protocol.MediaQueueItem
+import com.cytv.remote.shared.protocol.OverlayMode
+import com.cytv.remote.shared.protocol.WsMessage
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AndroidReceiverStateTest {
+
+    @Test
+    fun receiverStateBusHandlesQueueRotationAndCanvasFallback() {
+        ReceiverStateBus.applyMessage(WsMessage.CloseOverlay)
+        val queue = listOf(
+            MediaQueueItem("http://192.168.43.1:8080/media/1", "Video 1", "video/mp4", MediaKind.VIDEO),
+            MediaQueueItem("http://192.168.43.1:8080/media/2", "Track 2", "audio/mp3", MediaKind.AUDIO)
+        )
+        val st1 = ReceiverStateBus.applyMessage(WsMessage.MediaPlayQueue(queue, startIndex = 0, loopQueue = false))
+        assertEquals(OverlayMode.MEDIA, st1.overlayMode)
+        assertEquals("Video 1", st1.currentItem?.title)
+
+        val st2 = ReceiverStateBus.applyMessage(WsMessage.MediaSetTransform(270, AspectMode.RATIO_21_9))
+        assertEquals(270, st2.transform.rotationDegrees)
+        assertEquals(AspectMode.RATIO_21_9, st2.transform.aspectMode)
+
+        val st3 = ReceiverStateBus.applyMessage(WsMessage.MediaControl(MediaControlAction.NEXT))
+        assertEquals(1, st3.currentIndex)
+        assertEquals("Track 2", st3.currentItem?.title)
+
+        assertTrue(Html5CanvasFallback.HTML.contains("DrawStrokeStart"))
+        assertTrue(Html5CanvasFallback.HTML.contains("LaserMove"))
+    }
+}

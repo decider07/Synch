@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="CytvScene" extends="Scene">
+  <children>
+    <Rectangle id="bg" width="1920" height="1080" color="0x070B12FF" />
+    <Group id="mediaGroup" translation="[960, 540]" scaleRotateCenter="[0, 0]">
+      <Video id="videoPlayer" width="1920" height="1080" translation="[-960, -540]" visible="false" />
+      <Poster id="photoPoster" width="1920" height="1080" translation="[-960, -540]" loadDisplayMode="scaleToFit" visible="false" />
+    </Group>
+    <Group id="audioGroup" visible="false">
+      <Label id="audioBadge" text="NOW PLAYING" translation="[120, 420]" color="0x38BDF8FF" font="font:MediumBoldSystemFont" />
+      <Label id="audioTitle" text="" translation="[120, 480]" width="1680" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" />
+    </Group>
+    <Group id="canvasGroup" />
+    <Rectangle id="laserDot" width="24" height="24" color="0xFF2D55FF" visible="false" />
+    <Label id="hudLabel" text="CYTV Roku Receiver (:8765) • Back to Exit" translation="[60, 990]" color="0x94A3B8FF" />
+  </children>
+  <script type="brightscript" uri="pkg:/components/CytvScene.brs" />
+</component>

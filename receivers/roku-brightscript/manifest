@@ -1,0 +1,8 @@
+title=CYTV Receiver
+major_version=1
+minor_version=0
+build_version=1
+ui_resolutions=fhd
+mm_icon_focus_hd=pkg:/images/channel_focus.png
+mm_icon_side_hd=pkg:/images/channel_side.png
+supports_input_launch=1

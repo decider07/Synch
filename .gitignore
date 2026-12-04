@@ -1,0 +1,32 @@
+# Gradle & Android
+.gradle/
+build/
+**/build/
+local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+.cxx/
+captures/
+*.hprof
+
+# IntelliJ / Android Studio / Xcode
+.idea/
+*.iml
+.DS_Store
+xcuserdata/
+*.xcworkspace/xcuserdata/
+.swiftpm/
+
+# Node / Web / Vega
+node_modules/
+**/node_modules/
+receivers/web-shared/dist/
+receivers/vega-os/dist/
+receivers/tizen-web/dist/
+receivers/webos-ipk/dist/
+*.wgt
+*.ipk
+*.vpkg
+*.zip

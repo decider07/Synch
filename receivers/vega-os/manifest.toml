@@ -1,0 +1,32 @@
+schema-version = 1
+
+[package]
+title = "CYTV Universal Receiver"
+version = "1.0.0"
+id = "com.cytv.receiver.vega"
+
+[components]
+[[components.interactive]]
+id = "com.cytv.receiver.vega.main"
+runtime-module = "/com.amazon.kepler.keplerscript.runtime.loader_2@IKeplerScript_2_0"
+launch-type = "singleton"
+categories = ["com.amazon.category.main"]
+
+[[components.service]]
+id = "com.cytv.receiver.vega.service"
+runtime-module = "/com.amazon.kepler.keplerscript.runtime.loader_2@IKeplerScript_2_0"
+launch-type = "singleton"
+
+[processes]
+[[processes.group]]
+component-ids = ["com.cytv.receiver.vega.main"]
+
+[[processes.group]]
+component-ids = ["com.cytv.receiver.vega.service"]
+
+[wants]
+[[wants.privilege]]
+id = "com.amazon.network.privilege.net-info"
+
+[[wants.privilege]]
+id = "com.amazon.audio.privilege.playback"

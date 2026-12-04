@@ -1,0 +1,18 @@
+{
+  "name": "cytv-vega-receiver",
+  "version": "1.0.0",
+  "private": true,
+  "main": "src/App.tsx",
+  "scripts": {
+    "build": "kepler build --release",
+    "package": "kepler package --output dist/cytv-vega.vpkg"
+  },
+  "dependencies": {
+    "@amazon-devices/keplerscript-audio-api": "^1.0.0",
+    "@amazon-devices/keplerscript-media-types": "^1.0.0",
+    "@amazon-devices/react-native-kepler": "^2.0.0",
+    "@amazon-devices/react-native-w3cmedia": "^2.0.0",
+    "react": "18.2.0",
+    "react-native": "0.72.0"
+  }
+}
