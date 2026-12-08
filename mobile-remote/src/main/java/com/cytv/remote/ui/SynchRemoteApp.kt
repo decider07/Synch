@@ -194,6 +194,10 @@ fun SynchRemoteApp(viewModel: RemoteViewModel) {
                         manualMac = mac,
                         onConnected = { showConnectDialog = false }
                     )
+                },
+                onForget = {
+                    viewModel.forgetConnection()
+                    showConnectDialog = false
                 }
             )
         }

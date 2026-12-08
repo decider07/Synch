@@ -57,6 +57,22 @@ class PinnedTvStore(context: Context) {
         }
     }
 
+    fun forgetConnection(host: String?) {
+        prefs.edit().apply {
+            remove("pinned_ip")
+            remove("pinned_platform")
+            remove("pinned_name")
+            remove("pinned_mac")
+            remove("pinned_control_port")
+            remove("pinned_supports_receiver")
+            if (!host.isNullOrBlank()) {
+                remove("pair_$host")
+                remove("mac_$host")
+            }
+            apply()
+        }
+    }
+
     fun hasCustomShortcuts(tvKey: String): Boolean = prefs.contains("shortcuts_$tvKey")
 
     fun getShortcuts(tvKey: String?, platform: TvPlatform): List<AppShortcut> {

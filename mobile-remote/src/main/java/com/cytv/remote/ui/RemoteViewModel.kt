@@ -354,6 +354,29 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         probeAndConnectManualIp(ip, pairingSecret, platform)
     }
 
+    fun forgetConnection() {
+        val currentIp = _uiState.value.connectedTv?.ip
+        wakeJob?.cancel()
+        heartbeatJob?.cancel()
+        viewModelScope.launch {
+            runCatching { activeDriver?.disconnect() }
+            runCatching { receiverWs.disconnect() }
+            activeDriver = null
+            store.forgetConnection(currentIp)
+            _uiState.update {
+                it.copy(
+                    connectedTv = null,
+                    driverState = DriverConnectionState.DISCONNECTED,
+                    receiverConnected = false,
+                    manualProbeFailed = false,
+                    discoveredApps = emptyList(),
+                    shortcuts = com.cytv.remote.shared.driver.DefaultAppShortcuts.forPlatform(TvPlatform.ANDROID_TV),
+                    statusMessage = "Tap Scan to find TVs on hotspot or LAN"
+                )
+            }
+        }
+    }
+
     fun sendKey(key: RemoteKey, isLongPress: Boolean = false) {
         if (key == RemoteKey.POWER && _uiState.value.driverState != DriverConnectionState.CONNECTED) {
             handleOfflinePowerWake()

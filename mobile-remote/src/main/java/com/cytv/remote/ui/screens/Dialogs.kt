@@ -60,6 +60,7 @@ fun TvDiscoveryAndPinDialog(
     onScan: () -> Unit,
     onSelectTv: (DiscoveredTv, String?, String?) -> Unit,
     onAutoConnectManualIp: (String, String?, TvPlatform?, String?) -> Unit,
+    onForget: () -> Unit,
     onDismiss: () -> Unit
 ) {
     var manualIp by remember { mutableStateOf(state.connectedTv?.ip ?: "192.168.43.") }
@@ -281,8 +282,15 @@ fun TvDiscoveryAndPinDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close", color = colors.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (state.connectedTv != null) {
+                    TextButton(onClick = onForget) {
+                        Text("Forget", color = colors.error)
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Close", color = colors.onSurfaceVariant)
+                }
             }
         }
     )
