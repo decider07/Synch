@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
@@ -54,6 +55,7 @@ class TizenDriver(
     private var webSocket: WebSocket? = null
     private var hostIp = ""
     private var persistedToken: String? = null
+    private var pendingAppsRequest: CompletableDeferred<List<AppShortcut>>? = null
 
     private val client: OkHttpClient by lazy {
         val trustAll = arrayOf<TrustManager>(object : X509TrustManager {
@@ -74,7 +76,7 @@ class TizenDriver(
         hostIp = host
         persistedToken = pairingSecret
 
-        val appNameB64 = PlatformTranslators.encodeBase64("CYTV Remote")
+        val appNameB64 = PlatformTranslators.encodeBase64("Synch Remote")
         val tokenParam = if (!pairingSecret.isNullOrBlank()) "&token=$pairingSecret" else ""
         val urls = listOf(
             "wss://$host:${CytvConstants.TIZEN_WSS_PORT}/api/v2/channels/samsung.remote.control?name=$appNameB64$tokenParam",
@@ -112,6 +114,23 @@ class TizenDriver(
                     } else if (event == "ms.channel.unauthorized") {
                         _state.value = DriverConnectionState.PAIRING_REQUIRED
                         if (!ready.isCompleted) ready.completeExceptionally(SecurityException("Accept pairing prompt on Samsung TV"))
+                    } else if (event == "ed.installedApp.get") {
+                        val apps = root["data"]?.jsonObject?.get("data")?.jsonArray
+                            ?.mapNotNull { el ->
+                                val obj = el.jsonObject
+                                val appId = obj["appId"]?.jsonPrimitive?.content?.trim()
+                                val name = obj["name"]?.jsonPrimitive?.content?.trim()
+                                if (appId.isNullOrBlank() || name.isNullOrBlank()) null
+                                else AppShortcut(
+                                    id = "tizen_$appId",
+                                    label = name,
+                                    iconKey = "apps",
+                                    tizenAppId = appId
+                                )
+                            }?.distinctBy { it.tizenAppId } ?: emptyList()
+                        pendingAppsRequest?.let { deferred ->
+                            if (!deferred.isCompleted) deferred.complete(apps)
+                        }
                     }
                 }
             }
@@ -171,6 +190,42 @@ class TizenDriver(
         } else {
             Result.failure(IllegalStateException("Tizen launch failed"))
         }
+    }
+
+    override suspend fun fetchInstalledApps(): List<AppShortcut> = withContext(Dispatchers.IO) {
+        val ws = webSocket ?: return@withContext emptyList()
+        val deferred = CompletableDeferred<List<AppShortcut>>()
+        pendingAppsRequest = deferred
+        val sent = ws.send("""{"method":"ms.channel.emit","params":{"event":"ed.installedApp.get","to":"host"}}""")
+        if (!sent) {
+            pendingAppsRequest = null
+            return@withContext emptyList()
+        }
+        return@withContext runCatching {
+            withTimeout(3000) { deferred.await() }
+        }.getOrDefault(emptyList()).also {
+            if (pendingAppsRequest === deferred) pendingAppsRequest = null
+        }
+    }
+
+    override suspend fun fetchMacAddress(): String? = withContext(Dispatchers.IO) {
+        if (hostIp.isBlank()) return@withContext null
+        runCatching {
+            val conn = (java.net.URL("http://$hostIp:${CytvConstants.TIZEN_WS_PORT}/api/v2/").openConnection()
+                as java.net.HttpURLConnection).apply {
+                connectTimeout = 1000
+                readTimeout = 1000
+            }
+            try {
+                if (conn.responseCode !in 200..299) return@runCatching null
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val dev = Json.parseToJsonElement(body).jsonObject["device"]?.jsonObject
+                dev?.get("wifiMac")?.jsonPrimitive?.content?.trim()?.lowercase()
+                    ?.takeIf { it.isNotBlank() && it != "00:00:00:00:00:00" }
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
     }
 
     override suspend fun castMediaUrl(url: String, title: String, mimeType: String): Result<Unit> =

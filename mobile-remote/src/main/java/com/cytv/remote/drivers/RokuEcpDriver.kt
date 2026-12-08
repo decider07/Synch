@@ -15,6 +15,7 @@ import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -114,4 +115,36 @@ class RokuEcpDriver : TvControlDriver {
 
     override suspend fun castMediaUrl(url: String, title: String, mimeType: String): Result<Unit> =
         Result.failure(UnsupportedOperationException("Use launchDevReceiver() + WS :8765"))
+
+    override suspend fun fetchInstalledApps(): List<AppShortcut> = runCatching {
+        val resp = client.get("$baseUrl/query/apps")
+        check(resp.status.isSuccess()) { "Roku /query/apps returned ${resp.status}" }
+        val xml = resp.bodyAsText()
+        val regex = Regex("""<app\b[^>]*\bid="([^"]+)"[^>]*>([^<]+)</app>""")
+        regex.findAll(xml).mapNotNull { match ->
+            val id = match.groupValues[1].trim()
+            val name = match.groupValues[2].trim()
+                .replace("&amp;", "&")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&apos;", "'")
+            if (id.isBlank() || name.isBlank()) null
+            else AppShortcut(
+                id = "roku_$id",
+                label = name,
+                iconKey = "apps",
+                rokuChannelId = id
+            )
+        }.distinctBy { it.rokuChannelId }.toList()
+    }.getOrDefault(emptyList())
+
+    override suspend fun fetchMacAddress(): String? = runCatching {
+        val resp = client.get("$baseUrl/query/device-info")
+        if (!resp.status.isSuccess()) return@runCatching null
+        val xml = resp.bodyAsText()
+        val mac = Regex("""<(?:wifi-mac|ethernet-mac)>([^<]+)</(?:wifi-mac|ethernet-mac)>""", RegexOption.IGNORE_CASE)
+            .find(xml)?.groupValues?.getOrNull(1)?.trim()?.lowercase()
+        mac?.takeIf { it.isNotBlank() && it != "00:00:00:00:00:00" }
+    }.getOrNull()
 }

@@ -19,6 +19,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -58,6 +59,10 @@ class WebOsDriver(
     private var pointerSocket: WebSocket? = null
     private var hostIp = ""
     private val reqCounter = AtomicInteger(1)
+    private var pendingLaunchPointsId: String? = null
+    private var pendingLaunchPoints: CompletableDeferred<List<AppShortcut>>? = null
+    private var pendingConnStatusId: String? = null
+    private var pendingConnStatus: CompletableDeferred<String?>? = null
 
     private val client: OkHttpClient by lazy {
         val trustAll = arrayOf<TrustManager>(object : X509TrustManager {
@@ -126,6 +131,29 @@ class WebOsDriver(
                     } else if (id == "ptr_sock" && payload != null) {
                         val socketPath = payload["socketPath"]?.jsonPrimitive?.content
                         if (!pointerPathReady.isCompleted) pointerPathReady.complete(socketPath)
+                    } else if (id != null && id == pendingLaunchPointsId && payload != null) {
+                        val apps = payload["launchPoints"]?.jsonArray?.mapNotNull { el ->
+                            val obj = el.jsonObject
+                            val appId = obj["id"]?.jsonPrimitive?.content?.trim()
+                            val title = obj["title"]?.jsonPrimitive?.content?.trim()
+                            if (appId.isNullOrBlank() || title.isNullOrBlank()) null
+                            else AppShortcut(
+                                id = "webos_$appId",
+                                label = title,
+                                iconKey = "apps",
+                                webOsAppId = appId
+                            )
+                        }?.distinctBy { it.webOsAppId } ?: emptyList()
+                        pendingLaunchPoints?.let { deferred ->
+                            if (!deferred.isCompleted) deferred.complete(apps)
+                        }
+                    } else if (id != null && id == pendingConnStatusId && payload != null) {
+                        val wifiMac = payload["wifi"]?.jsonObject?.get("macAddress")?.jsonPrimitive?.content?.trim()
+                        val wiredMac = payload["wired"]?.jsonObject?.get("macAddress")?.jsonPrimitive?.content?.trim()
+                        val mac = (wifiMac?.takeIf { it.isNotBlank() } ?: wiredMac?.takeIf { it.isNotBlank() })?.lowercase()
+                        pendingConnStatus?.let { deferred ->
+                            if (!deferred.isCompleted) deferred.complete(mac)
+                        }
                     } else if (type == "response" && payload?.get("pairingType")?.jsonPrimitive?.content == "PROMPT") {
                         _state.value = DriverConnectionState.PAIRING_REQUIRED
                     }
@@ -241,6 +269,58 @@ class WebOsDriver(
             )
         )
         return if (sent) Result.success(Unit) else Result.failure(IllegalStateException("webOS launch failed"))
+    }
+
+    override suspend fun fetchInstalledApps(): List<AppShortcut> = withContext(Dispatchers.IO) {
+        val ssap = ssapSocket ?: return@withContext emptyList()
+        val reqId = "lp_${reqCounter.getAndIncrement()}"
+        val deferred = CompletableDeferred<List<AppShortcut>>()
+        pendingLaunchPointsId = reqId
+        pendingLaunchPoints = deferred
+        val sent = ssap.send(
+            PlatformTranslators.buildWebOsRequest(
+                id = reqId,
+                uri = "ssap://com.webos.applicationManager/listLaunchPoints"
+            )
+        )
+        if (!sent) {
+            pendingLaunchPoints = null
+            return@withContext emptyList()
+        }
+        return@withContext runCatching {
+            withTimeout(3000) { deferred.await() }
+        }.getOrDefault(emptyList()).also {
+            if (pendingLaunchPoints === deferred) {
+                pendingLaunchPoints = null
+                pendingLaunchPointsId = null
+            }
+        }
+    }
+
+    override suspend fun fetchMacAddress(): String? = withContext(Dispatchers.IO) {
+        val ssap = ssapSocket ?: return@withContext null
+        val reqId = "conn_${reqCounter.getAndIncrement()}"
+        val deferred = CompletableDeferred<String?>()
+        pendingConnStatusId = reqId
+        pendingConnStatus = deferred
+        val sent = ssap.send(
+            PlatformTranslators.buildWebOsRequest(
+                id = reqId,
+                uri = "ssap://com.webos.service.connectionmanager/getStatus"
+            )
+        )
+        if (!sent) {
+            pendingConnStatus = null
+            return@withContext null
+        }
+        return@withContext runCatching {
+            withTimeout(2500) { deferred.await() }
+        }.getOrNull().also {
+            if (pendingConnStatus === deferred) {
+                pendingConnStatus = null
+                pendingConnStatusId = null
+            }
+        }?.takeIf { it != "00:00:00:00:00:00" }
     }
 
     override suspend fun castMediaUrl(url: String, title: String, mimeType: String): Result<Unit> =

@@ -158,6 +158,11 @@ object DefaultAppShortcuts {
             vegaAppId = "com.amazon.kepler.settings"
         )
     )
+
+    fun forPlatform(platform: TvPlatform): List<AppShortcut> {
+        if (platform == TvPlatform.UNKNOWN) return defaults
+        return defaults.filter { it.targetFor(platform) != null }
+    }
 }
 
 @Serializable
@@ -190,5 +195,7 @@ interface TvControlDriver {
 
     suspend fun sendLiveDiff(previousText: String, nextText: String): Result<Unit>
     suspend fun launchApp(shortcut: AppShortcut): Result<Unit>
+    suspend fun fetchInstalledApps(): List<AppShortcut> = emptyList()
+    suspend fun fetchMacAddress(): String? = null
     suspend fun castMediaUrl(url: String, title: String, mimeType: String): Result<Unit>
 }

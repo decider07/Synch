@@ -20,7 +20,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "cytv-universal-remote"
+rootProject.name = "synch-universal-remote"
 
 include(":shared")
 include(":mobile-remote")

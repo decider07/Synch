@@ -31,7 +31,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 
 object DriverFactory {
@@ -101,59 +103,106 @@ class ReceiverWsClient {
 }
 
 class HotspotTvDiscoveryEngine(
-    private val probe: PlatformNetworkProbe = PlatformNetworkProbe()
+    private val probe: PlatformNetworkProbe = PlatformNetworkProbe(),
+    private val context: Context? = null,
+    private val prober: TvFingerprintProber = TvFingerprintProber(probe)
 ) {
-    suspend fun scan(): List<DiscoveredTv> = coroutineScope {
+    suspend fun scan(onTvFound: (DiscoveredTv) -> Unit = {}): List<DiscoveredTv> = coroutineScope {
         val subnets = probe.listHotspotAndLanSubnets()
         val arpEntries = probe.readArpTableEntries()
+        val arpMap = arpEntries.associateBy { it.ipAddress }
 
         val broadcastIps = subnets.map { subnet ->
             val parts = subnet.ipAddress.split('.')
             if (parts.size == 4) "${parts[0]}.${parts[1]}.${parts[2]}.255" else "255.255.255.255"
         }
-        val udpHellos = probe.sendUdpDiscoveryBroadcast(broadcastIps, timeoutMs = 800)
-            .mapNotNull { (ip, raw) ->
-                val st = CytvProtocolCodec.parseDiscoveryHello(raw)
-                if (st != null && ip.isNotBlank()) ip to st else null
-            }.toMap()
+
+        val udpAsync = async {
+            probe.sendUdpDiscoveryBroadcast(broadcastIps, timeoutMs = 650)
+                .mapNotNull { (ip, raw) ->
+                    val st = CytvProtocolCodec.parseDiscoveryHello(raw)
+                    if (st != null && ip.isNotBlank()) ip to st else null
+                }.toMap()
+        }
+        val ssdpAsync = async { prober.discoverSsdp(timeoutMs = 700) }
+        val mdnsAsync = async { prober.discoverMdns(context, timeoutMs = 800) }
 
         val candidateIps = linkedSetOf<String>()
-        candidateIps += udpHellos.keys
         candidateIps += arpEntries.map { it.ipAddress }
         for (subnet in subnets.take(2)) {
-            candidateIps += HotspotSubnetScanner.enumerateIpv4SubnetCandidates(subnet.ipAddress, subnet.prefixLength)
+            candidateIps += HotspotSubnetScanner.enumerateIpv4SubnetCandidates(
+                subnet.ipAddress,
+                subnet.prefixLength
+            )
         }
 
-        val semaphore = Semaphore(48)
-        val arpMap = arpEntries.associateBy { it.ipAddress }
+        val foundByIp = linkedMapOf<String, DiscoveredTv>()
+        val mutex = Mutex()
+        val semaphore = Semaphore(64)
 
-        candidateIps.map { ip ->
-            async {
-                semaphore.withPermit {
-                    val openPorts = mutableSetOf<Int>()
-                    for (port in HotspotSubnetScanner.PROBE_PORTS) {
-                        if (probe.probeTcpPort(ip, port, timeoutMs = 220)) {
-                            openPorts += port
-                        }
-                    }
-                    val hello = udpHellos[ip]
-                    if (openPorts.isEmpty() && hello == null) return@withPermit null
-
-                    val (platform, primaryPort) = HotspotSubnetScanner.inferPlatform(openPorts, hello)
-                    val name = hello?.deviceName ?: "${platform.name.replace('_', ' ')} ($ip)"
-                    DiscoveredTv(
-                        id = "$ip:$platform",
-                        name = name,
-                        ip = ip,
-                        platform = platform,
-                        controlPort = primaryPort,
-                        receiverPort = if (CytvConstants.RECEIVER_PORT in openPorts || hello != null) CytvConstants.RECEIVER_PORT else null,
-                        macAddress = arpMap[ip]?.macAddress,
-                        supportsReceiver8765 = CytvConstants.RECEIVER_PORT in openPorts || hello != null,
-                        rawFingerprint = "ports=$openPorts"
-                    )
+        suspend fun registerHit(tv: DiscoveredTv) {
+            val added = mutex.withLock {
+                val existing = foundByIp[tv.ip]
+                if (existing == null || (!existing.supportsReceiver8765 && tv.supportsReceiver8765)) {
+                    foundByIp[tv.ip] = tv
+                    true
+                } else {
+                    false
                 }
             }
-        }.awaitAll().filterNotNull().sortedByDescending { it.supportsReceiver8765 }
+            if (added) onTvFound(tv)
+        }
+
+        // Fast-path multicast/broadcast hits as soon as they arrive
+        val multicastJob = launch {
+            val udpHellos = udpAsync.await()
+            val ssdpHints = ssdpAsync.await()
+            val mdnsHits = mdnsAsync.await()
+            val priorityIps = (udpHellos.keys + ssdpHints.keys + mdnsHits.keys).distinct()
+            priorityIps.map { ip ->
+                async {
+                    val mdns = mdnsHits[ip]
+                    val tv = prober.probeIp(
+                        ip = ip,
+                        macAddress = arpMap[ip]?.macAddress,
+                        receiverHello = udpHellos[ip],
+                        ssdpHint = ssdpHints[ip],
+                        mdnsName = mdns?.first,
+                        mdnsPlatformHint = mdns?.second
+                    )
+                    if (tv != null) registerHit(tv)
+                }
+            }.awaitAll()
+        }
+
+        // Bounded-concurrency subnet TCP sweep with parallel port checks per host
+        val sweepJob = launch {
+            candidateIps.map { ip ->
+                async {
+                    semaphore.withPermit {
+                        val anyOpen = coroutineScope {
+                            HotspotSubnetScanner.PROBE_PORTS.map { port ->
+                                async { probe.probeTcpPort(ip, port, timeoutMs = 220) }
+                            }.awaitAll().any { it }
+                        }
+                        if (!anyOpen) return@withPermit
+                        val alreadyFound = mutex.withLock { foundByIp.containsKey(ip) }
+                        if (alreadyFound) return@withPermit
+
+                        val tv = prober.probeIp(ip = ip, macAddress = arpMap[ip]?.macAddress)
+                        if (tv != null) registerHit(tv)
+                    }
+                }
+            }.awaitAll()
+        }
+
+        multicastJob.join()
+        sweepJob.join()
+
+        mutex.withLock {
+            foundByIp.values
+                .sortedByDescending { it.supportsReceiver8765 }
+                .toList()
+        }
     }
 }

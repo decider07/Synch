@@ -309,6 +309,77 @@ class AndroidTvFireOsDriver(
         Result.failure(IllegalStateException("App launch requires ADB or GTV v2"))
     }
 
+    override suspend fun fetchInstalledApps(): List<AppShortcut> = withContext(Dispatchers.IO) {
+        val adb = adbConnection ?: return@withContext emptyList()
+        val raw = runCatching {
+            val leanback = adb.execShell(
+                "cmd package query-activities -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER 2>/dev/null | grep -E 'packageName=' | sort -u"
+            )
+            if (leanback.isNotBlank()) leanback else adb.execShell("pm list packages -3")
+        }.getOrDefault("")
+        if (raw.isBlank()) return@withContext emptyList()
+
+        val pkgs = raw.lineSequence()
+            .mapNotNull { line ->
+                val trimmed = line.trim()
+                when {
+                    trimmed.startsWith("package:") -> trimmed.removePrefix("package:").trim()
+                    trimmed.contains("packageName=") ->
+                        trimmed.substringAfter("packageName=").trim().takeWhile { !it.isWhitespace() }
+                    else -> null
+                }
+            }
+            .filter { it.isNotBlank() && it.contains('.') }
+            .distinct()
+            .toList()
+
+        pkgs.map { pkg ->
+            AppShortcut(
+                id = "android_$pkg",
+                label = friendlyAndroidAppLabel(pkg),
+                iconKey = "apps",
+                androidPackage = pkg
+            )
+        }.sortedBy { it.label.lowercase() }
+    }
+
+    private fun friendlyAndroidAppLabel(pkg: String): String {
+        val known = mapOf(
+            "com.google.android.youtube.tv" to "YouTube",
+            "com.amazon.firetv.youtube" to "YouTube",
+            "com.teamsmart.videomanager.tv" to "SmartTube",
+            "com.liskovsoft.smarttubetv.beta" to "SmartTube",
+            "com.netflix.ninja" to "Netflix",
+            "com.amazon.amazonvideo.livingroom" to "Prime Video",
+            "com.amazon.avod" to "Prime Video",
+            "in.startv.hotstar" to "JioHotstar",
+            "com.disney.disneyplus" to "Disney+",
+            "com.plexapp.android" to "Plex",
+            "org.xbmc.kodi" to "Kodi",
+            "com.spotify.tv.android" to "Spotify",
+            "org.videolan.vlc" to "VLC",
+            "tv.twitch.android.app" to "Twitch",
+            "com.android.tv.settings" to "Settings",
+            "com.amazon.tv.settings.v2" to "Settings"
+        )
+        known[pkg]?.let { return it }
+        val noise = setOf("com", "org", "net", "tv", "android", "app", "client", "livingroom", "beta", "v2")
+        val segment = pkg.split('.').lastOrNull { it.lowercase() !in noise }
+            ?: pkg.substringAfterLast('.')
+        return segment.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+    }
+
+    override suspend fun fetchMacAddress(): String? = withContext(Dispatchers.IO) {
+        val adb = adbConnection ?: return@withContext null
+        val out = runCatching {
+            adb.execShell("cat /sys/class/net/wlan0/address 2>/dev/null || cat /sys/class/net/eth0/address 2>/dev/null || ip link 2>/dev/null")
+        }.getOrDefault("")
+        val macRegex = Regex("""([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}""")
+        macRegex.findAll(out)
+            .map { it.value.lowercase() }
+            .firstOrNull { it != "00:00:00:00:00:00" && it != "ff:ff:ff:ff:ff:ff" }
+    }
+
     override suspend fun castMediaUrl(url: String, title: String, mimeType: String): Result<Unit> =
         Result.failure(UnsupportedOperationException("Use ReceiverWsClient(:8765) MediaPlayQueue for Android TV"))
 
@@ -521,9 +592,9 @@ class BluetoothHidFallback(private val context: Context) {
                 val hid = proxy as? BluetoothHidDevice ?: return
                 hidDevice = hid
                 val sdp = BluetoothHidDeviceAppSdpSettings(
-                    "CYTV Remote",
+                    "Synch Remote",
                     "Universal TV HID Controller",
-                    "CYTV",
+                    "Synch",
                     BluetoothHidDevice.SUBCLASS1_COMBO,
                     consumerDescriptor
                 )

@@ -11,10 +11,13 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import android.widget.Toast
 import com.cytv.remote.drivers.DriverFactory
 import com.cytv.remote.drivers.HotspotTvDiscoveryEngine
 import com.cytv.remote.drivers.ReceiverWsClient
 import com.cytv.remote.drivers.RokuEcpDriver
+import com.cytv.remote.drivers.TvFingerprintProber
+import com.cytv.remote.drivers.WakeOnLanSender
 import com.cytv.remote.media.MediaServerForegroundService
 import com.cytv.remote.media.MirrorControllerHolder
 import com.cytv.remote.media.MirrorPreset
@@ -45,6 +48,8 @@ import com.cytv.remote.shared.state.CanvasStroke
 import com.cytv.remote.shared.state.OverlayQueueTransformReducer
 import com.cytv.remote.shared.state.ReceiverUiState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -62,6 +67,8 @@ data class PhoneUiState(
     val activeTab: RemoteTab = RemoteTab.REMOTE,
     val discoveredTvs: List<DiscoveredTv> = emptyList(),
     val isScanning: Boolean = false,
+    val isProbingManualIp: Boolean = false,
+    val manualProbeFailed: Boolean = false,
     val connectedTv: DiscoveredTv? = null,
     val driverState: DriverConnectionState = DriverConnectionState.DISCONNECTED,
     val receiverConnected: Boolean = false,
@@ -72,6 +79,8 @@ data class PhoneUiState(
     val liveTypeEnabled: Boolean = false,
     val textDraft: String = "",
     val shortcuts: List<AppShortcut> = emptyList(),
+    val discoveredApps: List<AppShortcut> = emptyList(),
+    val isFetchingApps: Boolean = false,
     val receiverState: ReceiverUiState = ReceiverUiState(),
     val brushColorHex: String = "#38BDF8",
     val brushWidthPx: Float = 10f,
@@ -87,33 +96,50 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     private val store = PinnedTvStore(application)
     private val probe = PlatformNetworkProbe()
-    private val discoveryEngine = HotspotTvDiscoveryEngine(probe)
+    private val prober = TvFingerprintProber(probe)
+    private val discoveryEngine = HotspotTvDiscoveryEngine(probe, application, prober)
     private val receiverWs = ReceiverWsClient()
     private val reducer = OverlayQueueTransformReducer()
 
     private var activeDriver: TvControlDriver? = null
+    private var heartbeatJob: Job? = null
+    private var wakeJob: Job? = null
     private var previousLiveText = ""
     private var activeStrokeId: String? = null
     private var speechRecognizer: SpeechRecognizer? = null
 
+    private val initialPinnedTv: DiscoveredTv? = if (store.pinnedIp.isNotBlank()) {
+        DiscoveredTv(
+            id = "${store.pinnedIp}:${store.pinnedPlatform}",
+            name = store.pinnedName,
+            ip = store.pinnedIp,
+            platform = store.pinnedPlatform,
+            controlPort = store.pinnedControlPort,
+            receiverPort = if (store.pinnedSupportsReceiver) CytvConstants.RECEIVER_PORT else null,
+            macAddress = store.pinnedMac,
+            supportsReceiver8765 = store.pinnedSupportsReceiver
+        )
+    } else null
+
     private val _uiState = MutableStateFlow(
         PhoneUiState(
-            shortcuts = store.getShortcuts(),
-            connectedTv = if (store.pinnedIp.isNotBlank()) {
-                DiscoveredTv(
-                    id = "${store.pinnedIp}:${store.pinnedPlatform}",
-                    name = store.pinnedName,
-                    ip = store.pinnedIp,
-                    platform = store.pinnedPlatform,
-                    controlPort = CytvConstants.RECEIVER_PORT
-                )
-            } else null
+            shortcuts = store.getShortcuts(
+                initialPinnedTv?.let { store.tvKey(it) },
+                initialPinnedTv?.platform ?: TvPlatform.ANDROID_TV
+            ),
+            discoveredApps = store.getDiscoveredApps(initialPinnedTv?.let { store.tvKey(it) }),
+            connectedTv = initialPinnedTv
         )
     )
     val uiState: StateFlow<PhoneUiState> = _uiState.asStateFlow()
 
     init {
         refreshLocalIp()
+        initialPinnedTv?.let { cachedTv ->
+            viewModelScope.launch {
+                connectToTv(cachedTv)
+            }
+        }
         viewModelScope.launch {
             receiverWs.connected.collect { ok ->
                 _uiState.update { it.copy(receiverConnected = ok) }
@@ -147,48 +173,80 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     fun scanForTvs() {
         viewModelScope.launch {
-            _uiState.update { it.copy(isScanning = true, statusMessage = "Scanning hotspot & ARP peers...") }
-            val found = runCatching { discoveryEngine.scan() }.getOrDefault(emptyList())
+            _uiState.update {
+                it.copy(
+                    isScanning = true,
+                    discoveredTvs = emptyList(),
+                    manualProbeFailed = false,
+                    statusMessage = "Scanning hotspot & LAN..."
+                )
+            }
+            val found = runCatching {
+                discoveryEngine.scan { tv ->
+                    _uiState.update { cur ->
+                        val next = (cur.discoveredTvs.filterNot { it.ip == tv.ip } + tv)
+                            .sortedByDescending { it.supportsReceiver8765 }
+                        cur.copy(discoveredTvs = next)
+                    }
+                }
+            }.getOrDefault(emptyList())
             _uiState.update {
                 it.copy(
                     isScanning = false,
                     discoveredTvs = found,
-                    statusMessage = if (found.isEmpty()) "No TVs auto-detected; pin IP manually" else "Found ${found.size} TV(s)"
+                    statusMessage = if (found.isEmpty()) "No TVs auto-detected; enter IP manually" else "Found ${found.size} TV(s)"
                 )
             }
         }
     }
 
-    fun connectToTv(tv: DiscoveredTv, pairingSecret: String? = null) {
+    fun connectToTv(tv: DiscoveredTv, pairingSecret: String? = null, manualMac: String? = null) {
         viewModelScope.launch {
+            wakeJob?.cancel()
+            heartbeatJob?.cancel()
             activeDriver?.disconnect()
             receiverWs.disconnect()
 
-            store.pinnedIp = tv.ip
-            store.pinnedPlatform = tv.platform
-            store.pinnedName = tv.name
+            val resolvedMac = manualMac?.trim()?.takeIf { it.isNotBlank() }?.lowercase()
+                ?: tv.macAddress?.takeIf { it.isNotBlank() }?.lowercase()
+                ?: store.getMacAddress(tv.ip)
+                ?: if (store.pinnedIp == tv.ip) store.pinnedMac else null
+
+            val tvWithMac = tv.copy(macAddress = resolvedMac)
+
+            store.pinnedIp = tvWithMac.ip
+            store.pinnedPlatform = tvWithMac.platform
+            store.pinnedName = tvWithMac.name
+            store.pinnedMac = resolvedMac
+            if (resolvedMac != null) store.saveMacAddress(tvWithMac.ip, resolvedMac)
+            store.pinnedControlPort = tvWithMac.controlPort
+            store.pinnedSupportsReceiver = tvWithMac.supportsReceiver8765
             if (!pairingSecret.isNullOrBlank()) {
-                store.savePairingSecret(tv.ip, pairingSecret)
+                store.savePairingSecret(tvWithMac.ip, pairingSecret)
             }
 
             val driver = DriverFactory.create(
-                platform = tv.platform,
+                platform = tvWithMac.platform,
                 context = getApplication(),
                 onPairingSecret = { host, secret -> store.savePairingSecret(host, secret) }
             )
             activeDriver = driver
 
+            val tvKey = store.tvKey(tvWithMac)
             _uiState.update {
                 it.copy(
-                    connectedTv = tv,
+                    connectedTv = tvWithMac,
+                    manualProbeFailed = false,
+                    shortcuts = store.getShortcuts(tvKey, tvWithMac.platform),
+                    discoveredApps = store.getDiscoveredApps(tvKey),
                     driverState = DriverConnectionState.CONNECTING,
-                    statusMessage = "Connecting ${tv.platform.name} @ ${tv.ip}..."
+                    statusMessage = "Connecting ${tvWithMac.name} (${tvWithMac.platform.name})..."
                 )
             }
 
-            val secret = pairingSecret ?: store.getPairingSecret(tv.ip)
-            val driverRes = driver.connect(tv.ip, secret)
-            val wsRes = receiverWs.connect(tv.ip, tv.receiverPort ?: CytvConstants.RECEIVER_PORT)
+            val secret = pairingSecret ?: store.getPairingSecret(tvWithMac.ip)
+            val driverRes = driver.connect(tvWithMac.ip, secret)
+            val wsRes = receiverWs.connect(tvWithMac.ip, tvWithMac.receiverPort ?: CytvConstants.RECEIVER_PORT)
 
             _uiState.update {
                 it.copy(
@@ -196,31 +254,172 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                     receiverConnected = wsRes.isSuccess,
                     statusMessage = when {
                         driverRes.isSuccess && wsRes.isSuccess -> "Connected (Control + Receiver :8765)"
-                        driverRes.isSuccess -> "Connected (${tv.platform.name} native control)"
+                        driverRes.isSuccess -> "Connected (${tvWithMac.platform.name} native control)"
                         wsRes.isSuccess -> "Receiver :8765 connected (native control offline)"
                         else -> "Connection failed: ${driverRes.exceptionOrNull()?.message ?: "unreachable"}"
                     }
                 )
             }
+
+            if (driverRes.isSuccess) {
+                refreshInstalledApps()
+                launch {
+                    val capturedMac = runCatching { driver.fetchMacAddress() }.getOrNull()
+                    if (!capturedMac.isNullOrBlank()) {
+                        store.saveMacAddress(tvWithMac.ip, capturedMac)
+                        store.pinnedMac = capturedMac
+                        _uiState.update { cur ->
+                            val curTv = cur.connectedTv
+                            if (curTv?.ip == tvWithMac.ip) {
+                                cur.copy(connectedTv = curTv.copy(macAddress = capturedMac))
+                            } else cur
+                        }
+                    }
+                }
+            }
+            startHeartbeatLoop(tvWithMac)
+        }
+    }
+
+    private fun startHeartbeatLoop(tv: DiscoveredTv) {
+        heartbeatJob?.cancel()
+        heartbeatJob = viewModelScope.launch {
+            while (true) {
+                delay(12_000)
+                if (_uiState.value.connectedTv?.ip != tv.ip) break
+                if (receiverWs.connected.value) {
+                    receiverWs.send(WsMessage.Ping(System.currentTimeMillis()))
+                } else if (tv.supportsReceiver8765) {
+                    receiverWs.connect(tv.ip, tv.receiverPort ?: CytvConstants.RECEIVER_PORT)
+                }
+                if (activeDriver?.connectionState?.value != DriverConnectionState.CONNECTED) {
+                    val secret = store.getPairingSecret(tv.ip)
+                    activeDriver?.connect(tv.ip, secret)?.onSuccess {
+                        _uiState.update { it.copy(driverState = DriverConnectionState.CONNECTED) }
+                    }
+                }
+            }
+        }
+    }
+
+    fun probeAndConnectManualIp(
+        ip: String,
+        pairingSecret: String?,
+        manualOsOverride: TvPlatform? = null,
+        manualMac: String? = null,
+        onConnected: () -> Unit = {}
+    ) {
+        val cleanIp = ip.trim()
+        if (cleanIp.isBlank()) return
+        viewModelScope.launch {
+            if (manualOsOverride != null) {
+                val tv = DiscoveredTv(
+                    id = "$cleanIp:$manualOsOverride",
+                    name = "${manualOsOverride.name.replace('_', ' ')} ($cleanIp)",
+                    ip = cleanIp,
+                    platform = manualOsOverride,
+                    controlPort = CytvConstants.RECEIVER_PORT,
+                    receiverPort = CytvConstants.RECEIVER_PORT,
+                    macAddress = manualMac?.trim()?.takeIf { it.isNotBlank() }
+                )
+                connectToTv(tv, pairingSecret, manualMac)
+                onConnected()
+                return@launch
+            }
+
+            _uiState.update {
+                it.copy(
+                    isProbingManualIp = true,
+                    manualProbeFailed = false,
+                    statusMessage = "Auto-detecting TV OS @ $cleanIp..."
+                )
+            }
+            val detected = prober.probeIp(cleanIp)
+            _uiState.update { it.copy(isProbingManualIp = false) }
+            if (detected != null) {
+                connectToTv(detected, pairingSecret, manualMac)
+                onConnected()
+            } else {
+                _uiState.update {
+                    it.copy(
+                        manualProbeFailed = true,
+                        statusMessage = "Could not auto-detect OS at $cleanIp; choose OS override"
+                    )
+                }
+            }
         }
     }
 
     fun pinManualIp(ip: String, platform: TvPlatform, pairingSecret: String?) {
-        val tv = DiscoveredTv(
-            id = "$ip:$platform",
-            name = "Pinned ${platform.name}",
-            ip = ip.trim(),
-            platform = platform,
-            controlPort = CytvConstants.RECEIVER_PORT,
-            receiverPort = CytvConstants.RECEIVER_PORT
-        )
-        connectToTv(tv, pairingSecret)
+        probeAndConnectManualIp(ip, pairingSecret, platform)
     }
 
     fun sendKey(key: RemoteKey, isLongPress: Boolean = false) {
+        if (key == RemoteKey.POWER && _uiState.value.driverState != DriverConnectionState.CONNECTED) {
+            handleOfflinePowerWake()
+            return
+        }
         viewModelScope.launch {
             activeDriver?.sendKey(key, isLongPress)?.onFailure { err ->
                 _uiState.update { it.copy(statusMessage = err.message ?: "Key send failed") }
+            }
+        }
+    }
+
+    private fun handleOfflinePowerWake() {
+        val tv = _uiState.value.connectedTv
+        val mac = tv?.macAddress
+            ?: tv?.let { store.getMacAddress(it.ip) }
+            ?: store.pinnedMac
+
+        if (tv == null || mac.isNullOrBlank()) {
+            val msg = "Connect once while TV is on (or enter MAC) to enable Wake-on-LAN"
+            _uiState.update { it.copy(statusMessage = msg) }
+            Toast.makeText(getApplication(), msg, Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        wakeJob?.cancel()
+        wakeJob = viewModelScope.launch {
+            _uiState.update { it.copy(statusMessage = "Waking ${tv.name}...") }
+            val wolRes = WakeOnLanSender.sendWakeOnLan(mac)
+            if (wolRes.isFailure) {
+                _uiState.update {
+                    it.copy(statusMessage = "WoL failed: ${wolRes.exceptionOrNull()?.message ?: "invalid MAC"}")
+                }
+                return@launch
+            }
+
+            val secret = store.getPairingSecret(tv.ip)
+            val driver = activeDriver ?: DriverFactory.create(
+                platform = tv.platform,
+                context = getApplication(),
+                onPairingSecret = { host, s -> store.savePairingSecret(host, s) }
+            ).also { activeDriver = it }
+
+            var reconnected = false
+            for (attempt in 1..10) {
+                delay(1500)
+                val res = driver.connect(tv.ip, secret)
+                if (res.isSuccess) {
+                    reconnected = true
+                    val wsRes = receiverWs.connect(tv.ip, tv.receiverPort ?: CytvConstants.RECEIVER_PORT)
+                    _uiState.update {
+                        it.copy(
+                            driverState = driver.connectionState.value,
+                            receiverConnected = wsRes.isSuccess,
+                            statusMessage = "Connected (${tv.name} woke up)"
+                        )
+                    }
+                    refreshInstalledApps()
+                    startHeartbeatLoop(tv)
+                    break
+                }
+            }
+            if (!reconnected) {
+                _uiState.update {
+                    it.copy(statusMessage = "${tv.name} did not respond after WoL")
+                }
             }
         }
     }
@@ -331,15 +530,58 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun currentTvKey(): String? = _uiState.value.connectedTv?.let { store.tvKey(it) }
+
+    fun refreshInstalledApps() {
+        val driver = activeDriver ?: return
+        val tv = _uiState.value.connectedTv ?: return
+        val tvKey = store.tvKey(tv)
+        viewModelScope.launch {
+            _uiState.update { it.copy(isFetchingApps = true) }
+            val fetched = runCatching { driver.fetchInstalledApps() }.getOrDefault(emptyList())
+            if (fetched.isNotEmpty()) {
+                store.saveDiscoveredApps(tvKey, fetched)
+                val nextShortcuts = if (store.hasCustomShortcuts(tvKey)) {
+                    _uiState.value.shortcuts
+                } else {
+                    pickTopShortcuts(fetched).also { store.saveShortcuts(tvKey, it) }
+                }
+                _uiState.update {
+                    it.copy(
+                        discoveredApps = fetched,
+                        shortcuts = nextShortcuts,
+                        isFetchingApps = false
+                    )
+                }
+            } else {
+                _uiState.update { it.copy(isFetchingApps = false) }
+            }
+        }
+    }
+
+    private fun pickTopShortcuts(apps: List<AppShortcut>): List<AppShortcut> {
+        val preferred = listOf("YouTube", "Netflix", "Prime Video", "JioHotstar", "SmartTube", "Disney+", "Settings")
+        val ordered = mutableListOf<AppShortcut>()
+        preferred.forEach { name ->
+            apps.firstOrNull { it.label.equals(name, ignoreCase = true) }?.let { ordered += it }
+        }
+        apps.forEach { app ->
+            if (ordered.size < 6 && ordered.none { it.id == app.id }) ordered += app
+        }
+        return ordered.take(6)
+    }
+
     fun addOrUpdateShortcut(shortcut: AppShortcut) {
+        val tvKey = currentTvKey()
         val updated = (_uiState.value.shortcuts.filterNot { it.id == shortcut.id } + shortcut)
-        store.saveShortcuts(updated)
+        store.saveShortcuts(tvKey, updated)
         _uiState.update { it.copy(shortcuts = updated) }
     }
 
     fun removeShortcut(id: String) {
+        val tvKey = currentTvKey()
         val updated = _uiState.value.shortcuts.filterNot { it.id == id }
-        store.saveShortcuts(updated)
+        store.saveShortcuts(tvKey, updated)
         _uiState.update { it.copy(shortcuts = updated) }
     }
 

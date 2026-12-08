@@ -7,7 +7,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import com.cytv.remote.ui.CytvRemoteApp
+import com.cytv.remote.ui.SynchRemoteApp
 import com.cytv.remote.ui.RemoteViewModel
 
 class MainActivity : ComponentActivity() {
@@ -20,7 +20,7 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         setContent {
-            CytvRemoteApp(viewModel = viewModel)
+            SynchRemoteApp(viewModel = viewModel)
         }
     }
 }

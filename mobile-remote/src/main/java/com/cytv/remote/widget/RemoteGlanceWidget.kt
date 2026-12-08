@@ -5,6 +5,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.glance.Button
+import androidx.glance.ButtonDefaults
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.action.ActionParameters
@@ -28,8 +30,6 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
-import androidx.glance.Button
-import androidx.glance.ButtonDefaults
 import com.cytv.remote.drivers.DriverFactory
 import com.cytv.remote.shared.driver.RemoteKey
 import com.cytv.remote.ui.PinnedTvStore
@@ -68,11 +68,13 @@ class RemoteGlanceWidget : GlanceAppWidget() {
 
     @Composable
     private fun WidgetContent(tvLabel: String) {
-        val bg = ColorProvider(Color(0xFF0F131A))
-        val surface = ColorProvider(Color(0xFF1D2430))
-        val accent = ColorProvider(Color(0xFF2B6CB0))
-        val danger = ColorProvider(Color(0xFFC53030))
-        val fg = ColorProvider(Color(0xFFF7FAFC))
+        val bg = ColorProvider(Color(0xFF0E0E0F))
+        val surface = ColorProvider(Color(0xFF1A191B))
+        val primary = ColorProvider(Color(0xFFC6C5D0))
+        val onPrimary = ColorProvider(Color(0xFF3F4048))
+        val danger = ColorProvider(Color(0xFFBB0112))
+        val onDanger = ColorProvider(Color(0xFFFFC8C1))
+        val fg = ColorProvider(Color(0xFFE7E4E8))
 
         Column(
             modifier = GlanceModifier
@@ -88,7 +90,7 @@ class RemoteGlanceWidget : GlanceAppWidget() {
             Spacer(GlanceModifier.height(6.dp))
 
             Row(modifier = GlanceModifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                KeyBtn("PWR", RemoteKey.POWER, danger, fg)
+                KeyBtn("PWR", RemoteKey.POWER, danger, onDanger)
                 Spacer(GlanceModifier.width(6.dp))
                 KeyBtn("HOME", RemoteKey.HOME, surface, fg)
                 Spacer(GlanceModifier.width(6.dp))
@@ -101,7 +103,7 @@ class RemoteGlanceWidget : GlanceAppWidget() {
             Row(horizontalAlignment = Alignment.CenterHorizontally) {
                 KeyBtn("◀", RemoteKey.LEFT, surface, fg)
                 Spacer(GlanceModifier.width(6.dp))
-                KeyBtn("OK", RemoteKey.OK, accent, fg)
+                KeyBtn("OK", RemoteKey.OK, primary, onPrimary)
                 Spacer(GlanceModifier.width(6.dp))
                 KeyBtn("▶", RemoteKey.RIGHT, surface, fg)
             }
@@ -120,16 +122,13 @@ class RemoteGlanceWidget : GlanceAppWidget() {
     }
 
     @Composable
-    private fun KeyBtn(
-        label: String,
-        key: RemoteKey,
-        bgColor: ColorProvider,
-        fgColor: ColorProvider
-    ) {
+    private fun KeyBtn(label: String, key: RemoteKey, bg: ColorProvider, fg: ColorProvider) {
         Button(
             text = label,
-            onClick = actionRunCallback<WidgetKeyActionCallback>(actionParametersOf(KEY_PARAM to key.name)),
-            colors = ButtonDefaults.buttonColors(backgroundColor = bgColor, contentColor = fgColor)
+            onClick = actionRunCallback<WidgetKeyActionCallback>(
+                actionParametersOf(KEY_PARAM to key.name)
+            ),
+            colors = ButtonDefaults.buttonColors(backgroundColor = bg, contentColor = fg)
         )
     }
 }

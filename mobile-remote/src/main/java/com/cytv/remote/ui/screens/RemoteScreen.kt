@@ -1,80 +1,85 @@
 package com.cytv.remote.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.VolumeDown
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.FastForward
-import androidx.compose.material.icons.filled.FastRewind
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.PowerSettingsNew
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.TouchApp
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.CloseFullscreen
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.Gamepad
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.cytv.remote.shared.driver.AppShortcut
-import com.cytv.remote.shared.driver.DefaultAppShortcuts
-import com.cytv.remote.shared.driver.DiscoveredTv
-import com.cytv.remote.shared.driver.DriverConnectionState
 import com.cytv.remote.shared.driver.PointerAction
 import com.cytv.remote.shared.driver.RemoteKey
 import com.cytv.remote.shared.driver.TextInputMode
@@ -83,7 +88,8 @@ import com.cytv.remote.shared.protocol.TvPlatform
 import com.cytv.remote.ui.OnPressRemoteButton
 import com.cytv.remote.ui.PhoneUiState
 import com.cytv.remote.ui.RemoteViewModel
-import com.cytv.remote.ui.theme.CytvTheme
+import com.cytv.remote.ui.theme.SynchTheme
+import kotlin.math.roundToInt
 
 @Composable
 fun RemoteAndTrackpadScreen(
@@ -102,367 +108,886 @@ fun RemoteAndTrackpadScreen(
         onStartVoice = { viewModel.startVoiceRecognition(onLaunchVoiceFallback) },
         onSendTextAction = viewModel::sendTextAction,
         onLaunchApp = viewModel::launchApp,
-        onAddShortcut = viewModel::addOrUpdateShortcut
+        onAddShortcut = viewModel::addOrUpdateShortcut,
+        onRefreshApps = viewModel::refreshInstalledApps
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RemoteScreenContent(
     state: PhoneUiState,
-    onSendKey: (RemoteKey) -> Unit = {},
-    onSendPointer: (Float, Float, PointerAction) -> Unit = { _, _, _ -> },
-    onSensitivityChange: (Float) -> Unit = {},
-    onLiveTypeChange: (Boolean) -> Unit = {},
-    onVoiceModeChange: (VoiceTargetMode) -> Unit = {},
-    onTextDraftChange: (String) -> Unit = {},
-    onStartVoice: () -> Unit = {},
-    onSendTextAction: (TextInputMode) -> Unit = {},
-    onLaunchApp: (AppShortcut) -> Unit = {},
-    onAddShortcut: (AppShortcut) -> Unit = {}
+    onSendKey: (RemoteKey) -> Unit,
+    onSendPointer: (Float, Float, PointerAction) -> Unit,
+    onSensitivityChange: (Float) -> Unit,
+    onLiveTypeChange: (Boolean) -> Unit,
+    onVoiceModeChange: (VoiceTargetMode) -> Unit,
+    onTextDraftChange: (String) -> Unit,
+    onStartVoice: () -> Unit,
+    onSendTextAction: (TextInputMode) -> Unit,
+    onLaunchApp: (AppShortcut) -> Unit,
+    onAddShortcut: (AppShortcut) -> Unit,
+    onRefreshApps: () -> Unit = {}
 ) {
-    val colors = MaterialTheme.colorScheme
     var trackpadMode by remember { mutableStateOf(false) }
-    var showShortcutDialog by remember { mutableStateOf(false) }
+    var trackpadFullscreen by remember { mutableStateOf(false) }
+    var showAddShortcut by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Primary System Navigation Bar
-        Surface(
-            color = colors.surfaceContainerLow,
-            shape = RoundedCornerShape(20.dp),
-            modifier = Modifier.fillMaxWidth()
+        // System Navigation Row (5 items)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+            OnPressRemoteButton(
+                onPress = { onSendKey(RemoteKey.POWER) },
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                borderColor = null,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp)
             ) {
-                OnPressRemoteButton(
-                    icon = Icons.Default.PowerSettingsNew,
-                    label = "Power",
-                    containerColor = colors.errorContainer,
-                    contentColor = colors.onErrorContainer,
-                    modifier = Modifier.weight(1f)
-                ) { onSendKey(RemoteKey.POWER) }
-                OnPressRemoteButton(
-                    icon = Icons.AutoMirrored.Filled.ArrowBack,
-                    label = "Back",
-                    modifier = Modifier.weight(1f)
-                ) { onSendKey(RemoteKey.BACK) }
-                OnPressRemoteButton(
-                    icon = Icons.Default.Home,
-                    label = "Home",
-                    modifier = Modifier.weight(1f)
-                ) { onSendKey(RemoteKey.HOME) }
-                OnPressRemoteButton(
-                    icon = Icons.Default.Menu,
-                    label = "Menu",
-                    modifier = Modifier.weight(1f)
-                ) { onSendKey(RemoteKey.MENU) }
-                FilterChip(
-                    selected = trackpadMode,
-                    onClick = { trackpadMode = !trackpadMode },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Default.TouchApp,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    },
-                    label = { Text(if (trackpadMode) "D-Pad" else "Pad", fontSize = 12.sp) },
-                    shape = RoundedCornerShape(16.dp),
-                    border = null,
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = colors.surfaceContainerHigh,
-                        selectedContainerColor = colors.primaryContainer,
-                        selectedLabelColor = colors.onPrimaryContainer,
-                        selectedLeadingIconColor = colors.onPrimaryContainer
-                    ),
-                    modifier = Modifier.height(52.dp)
+                Icon(
+                    imageVector = Icons.Rounded.PowerSettingsNew,
+                    contentDescription = "Power",
+                    modifier = Modifier.size(20.dp)
                 )
             }
-        }
-
-        // Thumb-Friendly D-Pad Cluster OR Gesture Trackpad
-        if (!trackpadMode) {
+            SystemIconPill(
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = "Back",
+                onClick = { onSendKey(RemoteKey.BACK) },
+                modifier = Modifier.weight(1f)
+            )
+            SystemIconPill(
+                icon = Icons.Rounded.Home,
+                contentDescription = "Home",
+                onClick = { onSendKey(RemoteKey.HOME) },
+                modifier = Modifier.weight(1f)
+            )
+            SystemIconPill(
+                icon = Icons.Rounded.Menu,
+                contentDescription = "Menu",
+                onClick = { onSendKey(RemoteKey.MENU) },
+                modifier = Modifier.weight(1f)
+            )
             Surface(
-                color = colors.surfaceContainerLow,
-                shape = RoundedCornerShape(28.dp),
-                modifier = Modifier.fillMaxWidth()
+                onClick = { trackpadMode = !trackpadMode },
+                shape = CircleShape,
+                color = if (trackpadMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
+                contentColor = if (trackpadMode) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp)
             ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp, horizontal = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                Row(
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 4.dp)
                 ) {
-                    OnPressRemoteButton(
-                        icon = Icons.Default.ArrowUpward,
-                        label = "Up",
-                        repeatable = true,
-                        shape = RoundedCornerShape(20.dp),
-                        modifier = Modifier.size(width = 84.dp, height = 56.dp)
-                    ) { onSendKey(RemoteKey.UP) }
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OnPressRemoteButton(
-                            icon = Icons.AutoMirrored.Filled.ArrowBack,
-                            label = "Left",
-                            repeatable = true,
-                            shape = RoundedCornerShape(20.dp),
-                            modifier = Modifier.size(width = 68.dp, height = 68.dp)
-                        ) { onSendKey(RemoteKey.LEFT) }
-
-                        OnPressRemoteButton(
-                            label = "OK",
-                            containerColor = colors.primaryContainer,
-                            contentColor = colors.onPrimaryContainer,
-                            shape = RoundedCornerShape(26.dp),
-                            modifier = Modifier.size(width = 92.dp, height = 76.dp)
-                        ) { onSendKey(RemoteKey.OK) }
-
-                        OnPressRemoteButton(
-                            icon = Icons.AutoMirrored.Filled.ArrowForward,
-                            label = "Right",
-                            repeatable = true,
-                            shape = RoundedCornerShape(20.dp),
-                            modifier = Modifier.size(width = 68.dp, height = 68.dp)
-                        ) { onSendKey(RemoteKey.RIGHT) }
-                    }
-
-                    OnPressRemoteButton(
-                        icon = Icons.Default.ArrowDownward,
-                        label = "Down",
-                        repeatable = true,
-                        shape = RoundedCornerShape(20.dp),
-                        modifier = Modifier.size(width = 84.dp, height = 56.dp)
-                    ) { onSendKey(RemoteKey.DOWN) }
+                    Icon(
+                        imageVector = if (trackpadMode) Icons.Rounded.Gamepad else Icons.Rounded.TouchApp,
+                        contentDescription = null,
+                        tint = if (trackpadMode) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = if (trackpadMode) "D-Pad" else "Pad",
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
-        } else {
-            GestureTrackpadBox(
-                sensitivity = state.trackpadSensitivity,
-                onSensitivityChange = onSensitivityChange,
-                onSwipeStep = onSendKey,
-                onPointerMove = { dx, dy -> onSendPointer(dx, dy, PointerAction.MOVE) },
-                onSingleTap = { onSendKey(RemoteKey.OK) },
-                onTwoFingerTap = { onSendKey(RemoteKey.BACK) },
-                supportsNativePointer = state.connectedTv?.platform in setOf(TvPlatform.WEBOS, TvPlatform.ANDROID_TV, TvPlatform.GOOGLE_TV)
-            )
         }
 
-        // Volume & Transport Controls (two generous thumb-friendly rows)
+        // Navigation, Volume, and Playback Row: [56dp | 1fr | 56dp]
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Volume Pill
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .width(56.dp)
+                    .height(196.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    OnPressRemoteButton(
+                        onPress = { onSendKey(RemoteKey.VOL_UP) },
+                        containerColor = Color.Transparent,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        borderColor = null,
+                        repeatable = true,
+                        modifier = Modifier.size(width = 44.dp, height = 52.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                            contentDescription = "Volume up",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    OnPressRemoteButton(
+                        onPress = { onSendKey(RemoteKey.MUTE) },
+                        containerColor = Color.Transparent,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        borderColor = null,
+                        modifier = Modifier.size(width = 44.dp, height = 48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.VolumeOff,
+                            contentDescription = "Mute",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    OnPressRemoteButton(
+                        onPress = { onSendKey(RemoteKey.VOL_DOWN) },
+                        containerColor = Color.Transparent,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        borderColor = null,
+                        repeatable = true,
+                        modifier = Modifier.size(width = 44.dp, height = 52.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.VolumeDown,
+                            contentDescription = "Volume down",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+
+            // Center Circular D-Pad or Trackpad
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                if (trackpadMode) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        GestureTrackpadBox(
+                            sensitivity = state.trackpadSensitivity,
+                            onPointerMove = { dx, dy -> onSendPointer(dx, dy, PointerAction.MOVE) },
+                            onTapClick = { onSendPointer(0f, 0f, PointerAction.CLICK) },
+                            onBackTwoFinger = { onSendKey(RemoteKey.BACK) },
+                            onToggleFullscreen = { trackpadFullscreen = true }
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Speed",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Slider(
+                                value = state.trackpadSensitivity,
+                                onValueChange = onSensitivityChange,
+                                valueRange = 0.6f..2.5f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = MaterialTheme.colorScheme.primary,
+                                    activeTrackColor = MaterialTheme.colorScheme.primary,
+                                    inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(24.dp)
+                            )
+                        }
+                    }
+                } else {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.size(196.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(8.dp),
+                            verticalArrangement = Arrangement.SpaceBetween,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            DpadDirectionButton(
+                                icon = Icons.Rounded.KeyboardArrowUp,
+                                contentDescription = "Up",
+                                onPress = { onSendKey(RemoteKey.UP) }
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                DpadDirectionButton(
+                                    icon = Icons.Rounded.KeyboardArrowLeft,
+                                    contentDescription = "Left",
+                                    onPress = { onSendKey(RemoteKey.LEFT) }
+                                )
+                                OnPressRemoteButton(
+                                    onPress = { onSendKey(RemoteKey.OK) },
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    borderColor = null,
+                                    modifier = Modifier.size(64.dp)
+                                ) {
+                                    Text(
+                                        text = "OK",
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                }
+                                DpadDirectionButton(
+                                    icon = Icons.Rounded.KeyboardArrowRight,
+                                    contentDescription = "Right",
+                                    onPress = { onSendKey(RemoteKey.RIGHT) }
+                                )
+                            }
+                            DpadDirectionButton(
+                                icon = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Down",
+                                onPress = { onSendKey(RemoteKey.DOWN) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Playback Pill
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .width(56.dp)
+                    .height(196.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    OnPressRemoteButton(
+                        onPress = { onSendKey(RemoteKey.FAST_FORWARD) },
+                        containerColor = Color.Transparent,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        borderColor = null,
+                        repeatable = true,
+                        modifier = Modifier.size(width = 44.dp, height = 52.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FastForward,
+                            contentDescription = "Fast forward",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    OnPressRemoteButton(
+                        onPress = { onSendKey(RemoteKey.PLAY_PAUSE) },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        borderColor = null,
+                        modifier = Modifier.size(46.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = "Play or pause",
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    OnPressRemoteButton(
+                        onPress = { onSendKey(RemoteKey.REWIND) },
+                        containerColor = Color.Transparent,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        borderColor = null,
+                        repeatable = true,
+                        modifier = Modifier.size(width = 44.dp, height = 52.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FastRewind,
+                            contentDescription = "Rewind",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Voice & Keyboard Card
         Surface(
-            color = colors.surfaceContainerLow,
-            shape = RoundedCornerShape(20.dp),
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OnPressRemoteButton(
-                        icon = Icons.AutoMirrored.Filled.VolumeDown,
-                        label = "Vol-",
-                        repeatable = true,
-                        modifier = Modifier.weight(1f)
-                    ) { onSendKey(RemoteKey.VOL_DOWN) }
-                    OnPressRemoteButton(
-                        icon = Icons.AutoMirrored.Filled.VolumeOff,
-                        label = "Mute",
-                        modifier = Modifier.weight(1f)
-                    ) { onSendKey(RemoteKey.MUTE) }
-                    OnPressRemoteButton(
-                        icon = Icons.AutoMirrored.Filled.VolumeUp,
-                        label = "Vol+",
-                        repeatable = true,
-                        modifier = Modifier.weight(1f)
-                    ) { onSendKey(RemoteKey.VOL_UP) }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OnPressRemoteButton(
-                        icon = Icons.Default.FastRewind,
-                        label = "Rewind",
-                        modifier = Modifier.weight(1f)
-                    ) { onSendKey(RemoteKey.REWIND) }
-                    OnPressRemoteButton(
-                        icon = Icons.Default.PlayArrow,
-                        label = "Play/Pause",
-                        containerColor = colors.primaryContainer,
-                        contentColor = colors.onPrimaryContainer,
-                        modifier = Modifier.weight(1.3f)
-                    ) { onSendKey(RemoteKey.PLAY_PAUSE) }
-                    OnPressRemoteButton(
-                        icon = Icons.Default.FastForward,
-                        label = "Fast Forward",
-                        modifier = Modifier.weight(1f)
-                    ) { onSendKey(RemoteKey.FAST_FORWARD) }
-                }
-            }
-        }
-
-        // Voice-to-TV & Keyboard Bridge
-        Surface(
-            color = colors.surfaceContainerLow,
-            shape = RoundedCornerShape(20.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Voice & Keyboard", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = colors.onSurface)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Live Type", fontSize = 12.sp, color = colors.onSurfaceVariant)
-                        Spacer(Modifier.width(8.dp))
-                        Switch(checked = state.liveTypeEnabled, onCheckedChange = onLiveTypeChange)
-                    }
-                }
-
-                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    VoiceTargetMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = state.voiceMode == mode,
-                            onClick = { onVoiceModeChange(mode) },
-                            border = null,
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = colors.surfaceContainerHigh,
-                                selectedContainerColor = colors.primaryContainer,
-                                selectedLabelColor = colors.onPrimaryContainer
-                            ),
-                            label = {
-                                Text(
-                                    when (mode) {
-                                        VoiceTargetMode.ACTIVE_APP -> "Active App"
-                                        VoiceTargetMode.SMARTTUBE_DIRECT -> "SmartTube"
-                                        VoiceTargetMode.PLATFORM_VOICE -> "TV Voice"
-                                    },
-                                    fontSize = 11.sp
-                                )
-                            }
+                    Text(
+                        text = "Voice & Keyboard",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Live Type",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Switch(
+                            checked = state.liveTypeEnabled,
+                            onCheckedChange = onLiveTypeChange,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                uncheckedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                            )
                         )
                     }
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = state.textDraft,
-                        onValueChange = onTextDraftChange,
-                        placeholder = { Text("Type or speak to TV...") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = colors.surfaceContainer,
-                            unfocusedContainerColor = colors.surfaceContainer,
-                            focusedBorderColor = colors.primary,
-                            unfocusedBorderColor = Color.Transparent
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Button(
-                        onClick = onStartVoice,
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(0.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (state.isListeningVoice) colors.error else colors.primaryContainer,
-                            contentColor = if (state.isListeningVoice) colors.onError else colors.onPrimaryContainer
-                        ),
-                        modifier = Modifier.size(52.dp)
+                // 3-way Segmented Pill
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(Icons.Default.Mic, contentDescription = "Voice")
+                        VoiceTargetSegment(
+                            label = "Active App",
+                            selected = state.voiceMode == VoiceTargetMode.ACTIVE_APP,
+                            onClick = { onVoiceModeChange(VoiceTargetMode.ACTIVE_APP) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        VoiceTargetSegment(
+                            label = "SmartTube",
+                            selected = state.voiceMode == VoiceTargetMode.SMARTTUBE_DIRECT,
+                            onClick = { onVoiceModeChange(VoiceTargetMode.SMARTTUBE_DIRECT) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        VoiceTargetSegment(
+                            label = "TV Voice",
+                            selected = state.voiceMode == VoiceTargetMode.PLATFORM_VOICE,
+                            onClick = { onVoiceModeChange(VoiceTargetMode.PLATFORM_VOICE) },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
 
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { onSendTextAction(TextInputMode.TYPE_ONLY) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.surfaceContainerHigh,
-                            contentColor = colors.onSurface
-                        ),
-                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 44.dp)
+                // Input Row + Mic
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
                     ) {
-                        Text("Type", fontSize = 12.sp)
+                        Box(
+                            contentAlignment = Alignment.CenterStart,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        ) {
+                            if (state.textDraft.isEmpty()) {
+                                Text(
+                                    text = "Type or speak to TV...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            BasicTextField(
+                                value = state.textDraft,
+                                onValueChange = onTextDraftChange,
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
-                    Button(
-                        onClick = { onSendTextAction(TextInputMode.ENTER_SUBMIT) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.surfaceContainerHigh,
-                            contentColor = colors.onSurface
-                        ),
-                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 44.dp)
+
+                    Surface(
+                        onClick = onStartVoice,
+                        shape = CircleShape,
+                        color = if (state.isListeningVoice) {
+                            MaterialTheme.colorScheme.errorContainer
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                        contentColor = if (state.isListeningVoice) {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        } else {
+                            MaterialTheme.colorScheme.onPrimary
+                        },
+                        modifier = Modifier.size(40.dp)
                     ) {
-                        Text("Enter", fontSize = 12.sp)
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Mic,
+                                contentDescription = "Voice input",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Footer Action Buttons
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        onClick = { onSendTextAction(TextInputMode.TYPE_ONLY) },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "Type",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = { onSendTextAction(TextInputMode.ENTER_SUBMIT) },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "Enter",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
                     Button(
                         onClick = { onSendTextAction(TextInputMode.APP_DIRECT_SEARCH) },
+                        shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.primaryContainer,
-                            contentColor = colors.onPrimaryContainer
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
                         ),
-                        modifier = Modifier.weight(1.3f).defaultMinSize(minHeight = 44.dp)
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier
+                            .weight(1.4f)
+                            .height(40.dp)
                     ) {
-                        Icon(Icons.Default.Search, null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("App Search", fontSize = 12.sp)
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "App Search",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
             }
         }
 
-        // Editable App Shortcuts Grid
+        // App Shortcuts Card
         Surface(
-            color = colors.surfaceContainerLow,
-            shape = RoundedCornerShape(20.dp),
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("App Shortcuts", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = colors.onSurface)
-                    TextButton(onClick = { showShortcutDialog = true }) { Text("+ Add") }
+                    Text(
+                        text = "App Shortcuts",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            onClick = onRefreshApps,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (state.isFetchingApps) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = "Refresh TV apps",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Surface(
+                            onClick = { showAddShortcut = true },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Text(
+                                text = "+ Add",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    state.shortcuts.forEach { shortcut ->
-                        AssistChip(
-                            onClick = { onLaunchApp(shortcut) },
-                            border = null,
-                            colors = AssistChipDefaults.assistChipColors(
-                                containerColor = colors.surfaceContainerHigh,
-                                labelColor = colors.onSurface
-                            ),
-                            label = { Text(shortcut.label, modifier = Modifier.padding(vertical = 4.dp)) }
+
+                state.shortcuts.chunked(3).forEach { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        row.forEach { shortcut ->
+                            Surface(
+                                onClick = { onLaunchApp(shortcut) },
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 6.dp)
+                                ) {
+                                    Text(
+                                        text = shortcut.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        repeat(3 - row.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(
+            modifier = Modifier
+                .height(84.dp)
+                .navigationBarsPadding()
+        )
+    }
+
+    if (trackpadFullscreen) {
+        Dialog(
+            onDismissRequest = { trackpadFullscreen = false },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .systemBarsPadding()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "Fullscreen Trackpad",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Speed ${(state.trackpadSensitivity * 100).roundToInt()}%",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Surface(
+                            onClick = { trackpadFullscreen = false },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CloseFullscreen,
+                                    contentDescription = "Exit fullscreen",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Exit",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Speed",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        Slider(
+                            value = state.trackpadSensitivity,
+                            onValueChange = onSensitivityChange,
+                            valueRange = 0.6f..2.5f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = MaterialTheme.colorScheme.primary,
+                                activeTrackColor = MaterialTheme.colorScheme.primary,
+                                inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(24.dp)
+                        )
+                    }
+
+                    GestureTrackpadBox(
+                        sensitivity = state.trackpadSensitivity,
+                        onPointerMove = { dx, dy -> onSendPointer(dx, dy, PointerAction.MOVE) },
+                        onTapClick = { onSendPointer(0f, 0f, PointerAction.CLICK) },
+                        onBackTwoFinger = { onSendKey(RemoteKey.BACK) },
+                        isFullscreen = true,
+                        onToggleFullscreen = { trackpadFullscreen = false },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OnPressRemoteButton(
+                            onPress = { onSendKey(RemoteKey.BACK) },
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            borderColor = MaterialTheme.colorScheme.outlineVariant,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                        ) {
+                            Text("Back", style = MaterialTheme.typography.labelMedium)
+                        }
+                        OnPressRemoteButton(
+                            onPress = { onSendPointer(0f, 0f, PointerAction.CLICK) },
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            borderColor = null,
+                            modifier = Modifier
+                                .weight(1.2f)
+                                .height(46.dp)
+                        ) {
+                            Text("Click / OK", style = MaterialTheme.typography.labelMedium)
+                        }
+                        OnPressRemoteButton(
+                            onPress = { onSendKey(RemoteKey.HOME) },
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            borderColor = MaterialTheme.colorScheme.outlineVariant,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                        ) {
+                            Text("Home", style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
             }
         }
     }
 
-    if (showShortcutDialog) {
+    if (showAddShortcut) {
         AddShortcutDialog(
-            onAdd = { onAddShortcut(it); showShortcutDialog = false },
-            onDismiss = { showShortcutDialog = false }
+            discoveredApps = state.discoveredApps,
+            isFetchingApps = state.isFetchingApps,
+            connectedPlatform = state.connectedTv?.platform ?: TvPlatform.ANDROID_TV,
+            onRefreshApps = onRefreshApps,
+            onDismiss = { showAddShortcut = false },
+            onAdd = {
+                onAddShortcut(it)
+                showAddShortcut = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun SystemIconPill(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    OnPressRemoteButton(
+        onPress = onClick,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        borderColor = MaterialTheme.colorScheme.outlineVariant,
+        modifier = modifier.height(44.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+private fun DpadDirectionButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onPress: () -> Unit
+) {
+    OnPressRemoteButton(
+        onPress = onPress,
+        containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        borderColor = null,
+        repeatable = true,
+        modifier = Modifier.size(48.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            modifier = Modifier.size(24.dp)
+        )
+    }
+}
+
+@Composable
+private fun VoiceTargetSegment(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(
+                if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
+            )
+            .clickable(onClick = onClick)
+            .padding(vertical = 7.dp, horizontal = 4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) {
+                MaterialTheme.colorScheme.onPrimary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -470,103 +995,129 @@ fun RemoteScreenContent(
 @Composable
 fun GestureTrackpadBox(
     sensitivity: Float,
-    onSensitivityChange: (Float) -> Unit,
-    onSwipeStep: (RemoteKey) -> Unit,
     onPointerMove: (Float, Float) -> Unit,
-    onSingleTap: () -> Unit,
-    onTwoFingerTap: () -> Unit,
-    supportsNativePointer: Boolean
+    onTapClick: () -> Unit,
+    onBackTwoFinger: () -> Unit,
+    modifier: Modifier = Modifier
+        .fillMaxWidth()
+        .height(164.dp),
+    isFullscreen: Boolean = false,
+    onToggleFullscreen: (() -> Unit)? = null
 ) {
-    val colors = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
-    Surface(
-        color = colors.surfaceContainerLow,
-        shape = RoundedCornerShape(28.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(210.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(colors.surfaceContainerLowest)
-                    .pointerInput(supportsNativePointer, sensitivity) {
-                        var accumX = 0f
-                        var accumY = 0f
-                        var maxPointers = 0
-                        var moved = false
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            accumX = 0f
-                            accumY = 0f
-                            maxPointers = 1
-                            moved = false
-                            var prev = down.position
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                maxPointers = maxOf(maxPointers, event.changes.size)
-                                val active = event.changes.firstOrNull { it.pressed } ?: break
-                                val delta = active.position - prev
-                                prev = active.position
-                                if (delta.getDistance() > 2f) moved = true
-                                if (supportsNativePointer) {
-                                    onPointerMove(delta.x, delta.y)
-                                } else {
-                                    accumX += delta.x * sensitivity
-                                    accumY += delta.y * sensitivity
-                                    val threshold = 48f
-                                    if (accumX > threshold) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSwipeStep(RemoteKey.RIGHT); accumX = 0f }
-                                    if (accumX < -threshold) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSwipeStep(RemoteKey.LEFT); accumX = 0f }
-                                    if (accumY > threshold) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSwipeStep(RemoteKey.DOWN); accumY = 0f }
-                                    if (accumY < -threshold) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSwipeStep(RemoteKey.UP); accumY = 0f }
-                                }
-                            }
-                            if (!moved) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                if (maxPointers >= 2) onTwoFingerTap() else onSingleTap()
-                            }
+    val latestSensitivity by rememberUpdatedState(sensitivity)
+    val latestOnPointerMove by rememberUpdatedState(onPointerMove)
+    val latestOnTapClick by rememberUpdatedState(onTapClick)
+    val latestOnBackTwoFinger by rememberUpdatedState(onBackTwoFinger)
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(24.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(24.dp))
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = { latestOnTapClick() })
+            }
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        latestOnPointerMove(
+                            dragAmount.x * latestSensitivity,
+                            dragAmount.y * latestSensitivity
+                        )
+                    }
+                )
+            }
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    var twoFingerWasDown = false
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val activeCount = event.changes.count { it.pressed }
+                        if (activeCount >= 2) {
+                            twoFingerWasDown = true
+                        } else if (twoFingerWasDown && activeCount == 0) {
+                            twoFingerWasDown = false
+                            latestOnBackTwoFinger()
                         }
                     }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                imageVector = Icons.Rounded.TouchApp,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(28.dp)
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Swipe to move · Tap to click",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "Two-finger tap = Back (${(sensitivity * 100).roundToInt()}%)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (onToggleFullscreen != null) {
+            Surface(
+                onClick = onToggleFullscreen,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp)
+                    .size(32.dp)
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Default.TouchApp, contentDescription = null, tint = colors.onSurfaceVariant.copy(alpha = 0.5f), modifier = Modifier.size(28.dp))
-                    Text(
-                        text = "Swipe to Navigate   •   1-Tap: OK   •   2-Tap: Back",
-                        color = colors.onSurfaceVariant,
-                        fontSize = 12.sp
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isFullscreen) {
+                            Icons.Rounded.CloseFullscreen
+                        } else {
+                            Icons.Rounded.OpenInFull
+                        },
+                        contentDescription = if (isFullscreen) "Exit fullscreen" else "Fullscreen trackpad",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
-                Text("Sensitivity ${"%.1f".format(sensitivity)}×", fontSize = 12.sp, color = colors.onSurfaceVariant)
-                Spacer(Modifier.width(10.dp))
-                Slider(value = sensitivity, onValueChange = onSensitivityChange, valueRange = 0.5f..3.0f, modifier = Modifier.weight(1f))
             }
         }
     }
 }
 
-@Preview(showBackground = true, backgroundColor = 0xFF070A10)
+@Preview(showBackground = true, backgroundColor = 0xFF0E0E0F)
 @Composable
-private fun RemoteScreenPreview() {
-    CytvTheme {
+fun RemoteScreenPreview() {
+    SynchTheme {
         RemoteScreenContent(
             state = PhoneUiState(
-                connectedTv = DiscoveredTv(
-                    id = "preview",
-                    name = "Amazon AFTMV00",
-                    ip = "10.236.245.109",
-                    platform = TvPlatform.FIRE_OS,
-                    controlPort = 5555,
-                    receiverPort = 8765,
-                    supportsReceiver8765 = true
-                ),
-                driverState = DriverConnectionState.CONNECTED,
-                receiverConnected = true,
-                shortcuts = DefaultAppShortcuts.defaults
-            )
+                statusMessage = "Tap Scan to find TVs on hotspot or LAN",
+                shortcuts = listOf(
+                    AppShortcut("yt", "YouTube", "yt", androidPackage = "com.google.android.youtube.tv"),
+                    AppShortcut("st", "SmartTube", "st", androidPackage = "com.liskovsoft.smarttubetv.beta"),
+                    AppShortcut("nf", "Netflix", "nf", androidPackage = "com.netflix.ninja"),
+                    AppShortcut("pv", "Prime Video", "pv", androidPackage = "com.amazon.avod"),
+                    AppShortcut("jh", "JioHotstar", "jh", androidPackage = "in.startv.hotstar"),
+                    AppShortcut("set", "Settings", "set", androidPackage = "com.android.tv.settings")
+                )
+            ),
+            onSendKey = {},
+            onSendPointer = { _, _, _ -> },
+            onSensitivityChange = {},
+            onLiveTypeChange = {},
+            onVoiceModeChange = {},
+            onTextDraftChange = {},
+            onStartVoice = {},
+            onSendTextAction = {},
+            onLaunchApp = {},
+            onAddShortcut = {}
         )
     }
 }
