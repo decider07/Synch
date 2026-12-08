@@ -26,7 +26,7 @@ export interface CanvasStroke {
 }
 
 export interface WebReceiverState {
-  overlayMode: 'NONE' | 'CANVAS' | 'LASER' | 'MEDIA';
+  overlayMode: 'NONE' | 'CANVAS' | 'LASER' | 'MEDIA' | 'MIRROR';
   strokes: CanvasStroke[];
   laser: { x: number; y: number; visible: boolean; colorHex: string };
   queue: MediaQueueItem[];
@@ -35,6 +35,7 @@ export interface WebReceiverState {
   isPlaying: boolean;
   rotationDegrees: number;
   aspectMode: AspectMode;
+  mirrorStreamUrl: string | null;
 }
 
 export function createInitialWebReceiverState(): WebReceiverState {
@@ -47,7 +48,8 @@ export function createInitialWebReceiverState(): WebReceiverState {
     loopQueue: false,
     isPlaying: false,
     rotationDegrees: 0,
-    aspectMode: 'FIT'
+    aspectMode: 'FIT',
+    mirrorStreamUrl: null
   };
 }
 
@@ -100,7 +102,13 @@ export function reduceWebReceiverMessage(state: WebReceiverState, msg: Record<st
     case 'OpenOverlay':
       return { ...state, overlayMode: msg.mode ?? 'NONE' };
     case 'CloseOverlay':
-      return { ...state, overlayMode: 'NONE', isPlaying: false, laser: { ...state.laser, visible: false } };
+      return {
+        ...state,
+        overlayMode: 'NONE',
+        isPlaying: false,
+        mirrorStreamUrl: null,
+        laser: { ...state.laser, visible: false }
+      };
     case 'DrawStrokeStart':
       return {
         ...state,
@@ -174,6 +182,20 @@ export function reduceWebReceiverMessage(state: WebReceiverState, msg: Record<st
       }
       return state;
     }
+    case 'MirrorStart':
+      return {
+        ...state,
+        overlayMode: 'MIRROR',
+        mirrorStreamUrl: String(msg.streamUrl ?? ''),
+        isPlaying: true
+      };
+    case 'MirrorStop':
+      return {
+        ...state,
+        overlayMode: state.overlayMode === 'MIRROR' ? 'NONE' : state.overlayMode,
+        mirrorStreamUrl: null,
+        isPlaying: state.overlayMode === 'MIRROR' ? false : state.isPlaying
+      };
     default:
       return state;
   }

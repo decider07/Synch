@@ -12,6 +12,7 @@ final class CytvTvOsServer: ObservableObject {
     @Published var rotationDegrees: Double = 0
     @Published var aspectMode: String = "FIT"
     @Published var isPlaying: Bool = false
+    @Published var mirrorStreamUrl: String? = nil
 
     struct QueueItem: Codable, Equatable {
         let url: String
@@ -130,6 +131,12 @@ final class CytvTvOsServer: ObservableObject {
             else if action == "PREV", currentIndex > 0 { currentIndex -= 1 }
             else if action == "PLAY_PAUSE" { isPlaying.toggle() }
             else if action == "ROTATE_CW" { rotationDegrees = (rotationDegrees + 90).truncatingRemainder(dividingBy: 360) }
+        case "MirrorStart":
+            mirrorStreamUrl = obj["streamUrl"] as? String
+            isPlaying = true
+        case "MirrorStop", "CloseOverlay":
+            mirrorStreamUrl = nil
+            isPlaying = false
         default:
             break
         }

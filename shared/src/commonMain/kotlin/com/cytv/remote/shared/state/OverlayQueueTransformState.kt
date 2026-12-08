@@ -36,7 +36,11 @@ data class ReceiverUiState(
     val slideshowEnabled: Boolean = false,
     val slideshowIntervalSec: Int = 5,
     val kenBurnsEnabled: Boolean = true,
-    val transform: MediaTransform = MediaTransform()
+    val transform: MediaTransform = MediaTransform(),
+    val mirrorStreamUrl: String? = null,
+    val mirrorAudioUrl: String? = null,
+    val mirrorAudioSampleRateHz: Int = 44100,
+    val mirrorAudioChannels: Int = 2
 ) {
     val currentItem: MediaQueueItem?
         get() = queue.getOrNull(currentIndex)
@@ -53,7 +57,9 @@ class OverlayQueueTransformReducer {
         WsMessage.CloseOverlay -> state.copy(
             overlayMode = OverlayMode.NONE,
             laser = state.laser.copy(visible = false),
-            isPlaying = false
+            isPlaying = false,
+            mirrorStreamUrl = null,
+            mirrorAudioUrl = null
         )
 
         is WsMessage.DrawStrokeStart -> {
@@ -135,6 +141,22 @@ class OverlayQueueTransformReducer {
         )
 
         is WsMessage.MediaControl -> applyMediaControl(state, msg.action)
+
+        is WsMessage.MirrorStart -> state.copy(
+            overlayMode = OverlayMode.MIRROR,
+            mirrorStreamUrl = msg.streamUrl,
+            mirrorAudioUrl = msg.audioStreamUrl,
+            mirrorAudioSampleRateHz = msg.audioSampleRateHz,
+            mirrorAudioChannels = msg.audioChannels,
+            isPlaying = true
+        )
+
+        WsMessage.MirrorStop -> state.copy(
+            overlayMode = if (state.overlayMode == OverlayMode.MIRROR) OverlayMode.NONE else state.overlayMode,
+            mirrorStreamUrl = null,
+            mirrorAudioUrl = null,
+            isPlaying = if (state.overlayMode == OverlayMode.MIRROR) false else state.isPlaying
+        )
 
         is WsMessage.Ping, is WsMessage.Pong -> state
     }

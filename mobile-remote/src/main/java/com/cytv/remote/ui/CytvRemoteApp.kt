@@ -1,10 +1,15 @@
 package com.cytv.remote.ui
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.speech.RecognizerIntent
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -53,10 +58,12 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RotateRight
+import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.StopScreenShare
 import androidx.compose.material.icons.filled.VolumeDown
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
@@ -108,6 +115,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.cytv.remote.media.MirrorPreset
 import com.cytv.remote.shared.driver.AppShortcut
 import com.cytv.remote.shared.driver.PointerAction
 import com.cytv.remote.shared.driver.RemoteKey
@@ -643,11 +651,118 @@ private fun CanvasAndLaserScreen(state: PhoneUiState, viewModel: RemoteViewModel
 
 @Composable
 private fun MediaDropScreen(state: PhoneUiState, viewModel: RemoteViewModel) {
+    val ctx = LocalContext.current
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         viewModel.enqueuePickedUris(uris)
     }
+    val screenCaptureLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        viewModel.onScreenCaptureResult(res.resultCode, res.data)
+    }
+    val audioPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) viewModel.setMirrorAudioEnabled(false)
+        val mgr = ctx.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        screenCaptureLauncher.launch(mgr.createScreenCaptureIntent())
+    }
+    val isMirroring = state.mirrorStatus.isMirroring
 
     Column(modifier = Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Screen Mirroring / Live Screen Cast Card
+        Card(
+            colors = CardDefaults.cardColors(
+                containerColor = if (isMirroring) Color(0xFF172554) else Color(0xFF141B26)
+            )
+        ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isMirroring) "Screen Mirroring Active" else "Screen Mirror / Cast",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp
+                        )
+                        Text(
+                            text = if (isMirroring) {
+                                val audTag = if (state.mirrorStatus.audioActive) "Audio ON" else "Video only"
+                                "Live ${state.mirrorStatus.width}x${state.mirrorStatus.height} • $audTag • ${state.mirrorStatus.framesSent} frames"
+                            } else {
+                                "Mirror phone screen + audio over hotspot/LAN to TV"
+                            },
+                            fontSize = 11.sp,
+                            color = if (isMirroring) Color(0xFF34D399) else Color(0xFF94A3B8)
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            if (isMirroring) {
+                                viewModel.stopScreenMirror()
+                            } else if (state.mirrorAudioEnabled &&
+                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                                ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            } else {
+                                val mgr = ctx.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                                screenCaptureLauncher.launch(mgr.createScreenCaptureIntent())
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isMirroring) Color(0xFFDC2626) else Color(0xFF0284C7)
+                        )
+                    ) {
+                        Icon(
+                            imageVector = if (isMirroring) Icons.Default.StopScreenShare else Icons.Default.ScreenShare,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isMirroring) "Stop" else "Mirror Screen", fontSize = 12.sp)
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = state.mirrorAudioEnabled,
+                        onClick = { viewModel.setMirrorAudioEnabled(!state.mirrorAudioEnabled) },
+                        enabled = !isMirroring,
+                        label = { Text(if (state.mirrorAudioEnabled) "Audio: ON" else "Audio: OFF", fontSize = 11.sp) }
+                    )
+                    MirrorPreset.entries.forEach { preset ->
+                        FilterChip(
+                            selected = state.mirrorPreset == preset,
+                            onClick = { viewModel.setMirrorPreset(preset) },
+                            enabled = !isMirroring,
+                            label = { Text(preset.label, fontSize = 11.sp) }
+                        )
+                    }
+                }
+
+                val mirrorUrl = viewModel.mirrorBrowserUrl()
+                Text(
+                    text = "TV Browser URL (tap to copy): $mirrorUrl",
+                    fontSize = 11.sp,
+                    color = Color(0xFF38BDF8),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable {
+                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("CYTV Mirror URL", mirrorUrl))
+                    }
+                )
+            }
+        }
+
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
                 onClick = { picker.launch(arrayOf("video/*", "audio/*", "image/*")) },

@@ -12,7 +12,24 @@ final class IosHttpMediaServer {
 
     private var listener: NWListener?
     private var items: [String: HostedItem] = [:]
+    private var latestMirrorFrame: Data?
+    private var mirrorClients: [NWConnection] = []
     private let queue = DispatchQueue(label: "com.cytv.ios.mediaserver")
+
+    func publishMirrorFrame(_ jpegData: Data) {
+        queue.async {
+            self.latestMirrorFrame = jpegData
+            let header = "--cytvframe\r\nContent-Type: image/jpeg\r\nContent-Length: \(jpegData.count)\r\n\r\n"
+            var packet = header.data(using: .utf8) ?? Data()
+            packet.append(jpegData)
+            packet.append("\r\n".data(using: .utf8) ?? Data())
+            self.mirrorClients = self.mirrorClients.filter { conn in
+                guard conn.state == .ready else { return false }
+                conn.send(content: packet, completion: .contentProcessed { _ in })
+                return true
+            }
+        }
+    }
 
     func register(fileURL: URL, mimeType: String) -> String {
         let id = String(UUID().uuidString.prefix(12))
@@ -51,6 +68,22 @@ final class IosHttpMediaServer {
             let method = String(parts[0])
             let path = String(parts[1])
 
+            if path == "/mirror" {
+                let html = "<!doctype html><html><body style='margin:0;background:#000'><img src='/mirror/stream.mjpeg' style='width:100vw;height:100vh;object-fit:contain'/></body></html>"
+                let body = html.data(using: .utf8) ?? Data()
+                let hdr = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+                var payload = hdr.data(using: .utf8) ?? Data()
+                payload.append(body)
+                conn.send(content: payload, completion: .contentProcessed { _ in conn.cancel() })
+                return
+            }
+            if path == "/mirror/stream.mjpeg" {
+                let hdr = "HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=cytvframe\r\nCache-Control: no-store\r\n\r\n"
+                conn.send(content: hdr.data(using: .utf8), completion: .contentProcessed { _ in
+                    self.mirrorClients.append(conn)
+                })
+                return
+            }
             guard path.hasPrefix("/media/") else {
                 self.sendSimpleResponse(conn, status: "404 Not Found", body: Data())
                 return

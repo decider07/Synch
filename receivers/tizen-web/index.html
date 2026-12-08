@@ -61,7 +61,10 @@
 
       const item = state.queue[state.currentIndex];
       vid.style.display = 'none'; pic.style.display = 'none'; audioCard.style.display = 'none';
-      if (state.overlayMode === 'MEDIA' && item) {
+      if (state.overlayMode === 'MIRROR' && state.mirrorStreamUrl) {
+        pic.style.display = 'block'; pic.style.objectFit = fit.objectFit;
+        if (pic.src !== state.mirrorStreamUrl) pic.src = state.mirrorStreamUrl;
+      } else if (state.overlayMode === 'MEDIA' && item) {
         if (item.kind === 'VIDEO') {
           vid.style.display = 'block'; vid.style.objectFit = fit.objectFit;
           if (vid.src !== item.url) vid.src = item.url;

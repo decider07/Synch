@@ -24,15 +24,20 @@ import io.ktor.server.engine.ApplicationEngine
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytes
+import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.head
 import io.ktor.server.routing.routing
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.writeFully
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import java.io.File
 import java.io.InputStream
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 
 data class HostedMediaEntry(
     val id: String,
@@ -51,9 +56,35 @@ class LocalMediaHttpServer(
     private val port: Int = CytvConstants.MEDIA_SERVER_PORT
 ) {
     private val registry = ConcurrentHashMap<String, HostedMediaEntry>()
+    private val latestMirrorFrame = AtomicReference<ByteArray?>(null)
+    private val mirrorFrameFlow = MutableSharedFlow<ByteArray>(
+        replay = 0,
+        extraBufferCapacity = 2,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    private val mirrorAudioFlow = MutableSharedFlow<ByteArray>(
+        replay = 0,
+        extraBufferCapacity = 32,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
     private var engine: ApplicationEngine? = null
 
     val actualPort: Int get() = port
+
+    fun publishMirrorFrame(jpegBytes: ByteArray) {
+        latestMirrorFrame.set(jpegBytes)
+        mirrorFrameFlow.tryEmit(jpegBytes)
+    }
+
+    fun publishMirrorAudioChunk(pcmBytes: ByteArray) {
+        mirrorAudioFlow.tryEmit(pcmBytes)
+    }
+
+    fun clearMirrorFrames() {
+        latestMirrorFrame.set(null)
+    }
+
+    fun currentMirrorFrame(): ByteArray? = latestMirrorFrame.get()
 
     fun registerFile(file: File, title: String = file.name, mimeType: String? = null): HostedMediaEntry {
         val resolvedMime = mimeType ?: HttpRangeParser.guessMimeType(file.name)
@@ -111,6 +142,67 @@ class LocalMediaHttpServer(
             routing {
                 get("/health") {
                     call.respond(HttpStatusCode.OK, "OK")
+                }
+
+                get("/mirror") {
+                    call.respondText(MIRROR_HTML, ContentType.Text.Html)
+                }
+
+                get("/mirror/audio.pcm") {
+                    call.respond(object : OutgoingContent.WriteChannelContent() {
+                        override val status = HttpStatusCode.OK
+                        override val contentType = ContentType.Application.OctetStream
+                        override val headers = Headers.build {
+                            append(HttpHeaders.CacheControl, "no-store, no-cache, must-revalidate")
+                            append("X-Audio-Sample-Rate", "44100")
+                            append("X-Audio-Channels", "2")
+                            append("X-Audio-Format", "pcm_s16le")
+                        }
+                        override suspend fun writeTo(channel: ByteWriteChannel) {
+                            mirrorAudioFlow.collect { chunk ->
+                                channel.writeFully(chunk)
+                                channel.flush()
+                            }
+                        }
+                    })
+                }
+
+                get("/mirror/latest.jpg") {
+                    val frame = latestMirrorFrame.get()
+                    if (frame == null) {
+                        call.respond(HttpStatusCode.ServiceUnavailable, "Mirroring not active")
+                    } else {
+                        call.response.header(HttpHeaders.CacheControl, "no-store, no-cache, must-revalidate")
+                        call.respondBytes(frame, ContentType.Image.JPEG)
+                    }
+                }
+
+                get("/mirror/stream.mjpeg") {
+                    call.respond(object : OutgoingContent.WriteChannelContent() {
+                        override val status = HttpStatusCode.OK
+                        override val contentType = ContentType.parse("multipart/x-mixed-replace; boundary=$MIRROR_BOUNDARY")
+                        override val headers = Headers.build {
+                            append(HttpHeaders.CacheControl, "no-store, no-cache, must-revalidate")
+                            append(HttpHeaders.Pragma, "no-cache")
+                        }
+                        override suspend fun writeTo(channel: ByteWriteChannel) {
+                            suspend fun sendFrame(bytes: ByteArray) {
+                                val header = (
+                                    "--$MIRROR_BOUNDARY\r\n" +
+                                        "Content-Type: image/jpeg\r\n" +
+                                        "Content-Length: ${bytes.size}\r\n\r\n"
+                                    ).encodeToByteArray()
+                                channel.writeFully(header)
+                                channel.writeFully(bytes)
+                                channel.writeFully("\r\n".encodeToByteArray())
+                                channel.flush()
+                            }
+                            latestMirrorFrame.get()?.let { sendFrame(it) }
+                            mirrorFrameFlow.collect { frame ->
+                                sendFrame(frame)
+                            }
+                        }
+                    })
                 }
 
                 head("/media/{id}") {
@@ -216,6 +308,61 @@ class LocalMediaHttpServer(
         mime.startsWith("video/") -> MediaKind.VIDEO
         mime.startsWith("audio/") -> MediaKind.AUDIO
         else -> MediaKind.PHOTO
+    }
+
+    companion object {
+        private const val MIRROR_BOUNDARY = "cytvframe"
+        private val MIRROR_HTML = """
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+              <meta charset="utf-8" />
+              <meta name="viewport" content="width=device-width,initial-scale=1" />
+              <title>CYTV Live Screen Mirror</title>
+              <style>
+                html, body { margin:0; padding:0; width:100vw; height:100vh; background:#000; display:flex; align-items:center; justify-content:center; overflow:hidden; font-family:system-ui,sans-serif; }
+                img { max-width:100vw; max-height:100vh; width:100%; height:100%; object-fit:contain; }
+                #audioBtn { position:fixed; bottom:18px; right:18px; background:#0284c7; color:#fff; border:none; padding:10px 16px; border-radius:10px; font-weight:600; cursor:pointer; }
+              </style>
+            </head>
+            <body>
+              <img src="/mirror/stream.mjpeg" alt="CYTV Screen Mirror" />
+              <button id="audioBtn" onclick="startAudio()">Enable Audio</button>
+              <script>
+                async function startAudio() {
+                  document.getElementById('audioBtn').style.display = 'none';
+                  const ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 44100 });
+                  const resp = await fetch('/mirror/audio.pcm');
+                  const reader = resp.body.getReader();
+                  let nextTime = ctx.currentTime + 0.08;
+                  let leftover = new Uint8Array(0);
+                  while (true) {
+                    const { value, done } = await reader.read();
+                    if (done) break;
+                    const merged = new Uint8Array(leftover.length + value.length);
+                    merged.set(leftover); merged.set(value, leftover.length);
+                    const usable = merged.length - (merged.length % 4);
+                    leftover = merged.slice(usable);
+                    if (usable === 0) continue;
+                    const view = new DataView(merged.buffer, merged.byteOffset, usable);
+                    const frames = usable / 4;
+                    const ab = ctx.createBuffer(2, frames, 44100);
+                    const l = ab.getChannelData(0), r = ab.getChannelData(1);
+                    for (let i = 0; i < frames; i++) {
+                      l[i] = view.getInt16(i * 4, true) / 32768.0;
+                      r[i] = view.getInt16(i * 4 + 2, true) / 32768.0;
+                    }
+                    const src = ctx.createBufferSource();
+                    src.buffer = ab; src.connect(ctx.destination);
+                    if (nextTime < ctx.currentTime) nextTime = ctx.currentTime + 0.04;
+                    src.start(nextTime);
+                    nextTime += ab.duration;
+                  }
+                }
+              </script>
+            </body>
+            </html>
+        """.trimIndent()
     }
 }
 

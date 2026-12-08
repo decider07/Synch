@@ -16,6 +16,10 @@ import com.cytv.remote.drivers.HotspotTvDiscoveryEngine
 import com.cytv.remote.drivers.ReceiverWsClient
 import com.cytv.remote.drivers.RokuEcpDriver
 import com.cytv.remote.media.MediaServerForegroundService
+import com.cytv.remote.media.MirrorControllerHolder
+import com.cytv.remote.media.MirrorPreset
+import com.cytv.remote.media.MirrorSessionStatus
+import com.cytv.remote.media.ScreenMirrorForegroundService
 import com.cytv.remote.media.SharedMediaServerHolder
 import com.cytv.remote.shared.discovery.PlatformNetworkProbe
 import com.cytv.remote.shared.driver.AppShortcut
@@ -73,7 +77,10 @@ data class PhoneUiState(
     val brushWidthPx: Float = 10f,
     val isEraser: Boolean = false,
     val laserEnabled: Boolean = false,
-    val localPhoneIp: String = "192.168.43.1"
+    val localPhoneIp: String = "192.168.43.1",
+    val mirrorPreset: MirrorPreset = MirrorPreset.BALANCED_720P,
+    val mirrorAudioEnabled: Boolean = true,
+    val mirrorStatus: MirrorSessionStatus = MirrorSessionStatus()
 )
 
 class RemoteViewModel(application: Application) : AndroidViewModel(application) {
@@ -110,6 +117,16 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             receiverWs.connected.collect { ok ->
                 _uiState.update { it.copy(receiverConnected = ok) }
+            }
+        }
+        viewModelScope.launch {
+            var wasMirroring = false
+            MirrorControllerHolder.status.collect { ms ->
+                _uiState.update { it.copy(mirrorStatus = ms) }
+                if (wasMirroring && !ms.isMirroring && _uiState.value.receiverState.overlayMode == OverlayMode.MIRROR) {
+                    dispatchWs(WsMessage.MirrorStop)
+                }
+                wasMirroring = ms.isMirroring
             }
         }
     }
@@ -469,6 +486,72 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     fun sendMediaControl(action: MediaControlAction) {
         dispatchWs(WsMessage.MediaControl(action))
+    }
+
+    // --- Screen Mirroring / Live Screen Cast ---
+
+    fun setMirrorPreset(preset: MirrorPreset) {
+        _uiState.update { it.copy(mirrorPreset = preset) }
+    }
+
+    fun setMirrorAudioEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(mirrorAudioEnabled = enabled) }
+    }
+
+    fun mirrorStreamUrl(): String =
+        "http://${_uiState.value.localPhoneIp}:${CytvConstants.MEDIA_SERVER_PORT}/mirror/stream.mjpeg"
+
+    fun mirrorAudioUrl(): String =
+        "http://${_uiState.value.localPhoneIp}:${CytvConstants.MEDIA_SERVER_PORT}/mirror/audio.pcm"
+
+    fun mirrorBrowserUrl(): String =
+        "http://${_uiState.value.localPhoneIp}:${CytvConstants.MEDIA_SERVER_PORT}/mirror"
+
+    fun onScreenCaptureResult(resultCode: Int, data: Intent?) {
+        if (resultCode != android.app.Activity.RESULT_OK || data == null) {
+            _uiState.update { it.copy(statusMessage = "Screen capture permission cancelled") }
+            return
+        }
+        ensureMediaServerStarted()
+        val preset = _uiState.value.mirrorPreset
+        val wantAudio = _uiState.value.mirrorAudioEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        MirrorControllerHolder.setPendingProjection(resultCode, data, preset, wantAudio)
+
+        val ctx = getApplication<Application>()
+        val svcIntent = Intent(ctx, ScreenMirrorForegroundService::class.java).apply {
+            action = ScreenMirrorForegroundService.ACTION_START
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            ctx.startForegroundService(svcIntent)
+        } else {
+            ctx.startService(svcIntent)
+        }
+
+        val streamUrl = mirrorStreamUrl()
+        val audioUrl = if (wantAudio) mirrorAudioUrl() else null
+        val driver = activeDriver
+        if (driver is RokuEcpDriver && !_uiState.value.receiverConnected) {
+            viewModelScope.launch { driver.launchDevReceiver() }
+        }
+        dispatchWs(
+            WsMessage.MirrorStart(
+                streamUrl = streamUrl,
+                width = preset.maxLongEdge,
+                height = (preset.maxLongEdge * 9) / 16,
+                fps = preset.fps,
+                jpegQuality = preset.jpegQuality,
+                audioStreamUrl = audioUrl,
+                audioSampleRateHz = ScreenMirrorForegroundService.AUDIO_SAMPLE_RATE_HZ,
+                audioChannels = ScreenMirrorForegroundService.AUDIO_CHANNELS
+            )
+        )
+        _uiState.update { it.copy(statusMessage = "Mirroring screen${if (audioUrl != null) " + audio" else ""} -> $streamUrl") }
+    }
+
+    fun stopScreenMirror() {
+        ScreenMirrorForegroundService.stop(getApplication())
+        dispatchWs(WsMessage.MirrorStop)
+        _uiState.update { it.copy(statusMessage = "Screen mirroring stopped") }
     }
 
     private fun dispatchWs(msg: WsMessage) {

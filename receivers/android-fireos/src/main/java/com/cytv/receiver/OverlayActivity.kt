@@ -1,9 +1,14 @@
 package com.cytv.receiver
 
 import android.content.Intent
+import android.graphics.BitmapFactory
+import android.media.AudioAttributes as AndroidAudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.os.Build
 import android.os.Bundle
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -17,6 +22,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,14 +39,18 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -64,7 +74,14 @@ import com.cytv.remote.shared.protocol.MediaKind
 import com.cytv.remote.shared.protocol.OverlayMode
 import com.cytv.remote.shared.protocol.WsMessage
 import com.cytv.remote.shared.state.ReceiverUiState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
+import java.io.DataInputStream
+import java.net.HttpURLConnection
+import java.net.URL
 
 class OverlayActivity : ComponentActivity() {
 
@@ -75,6 +92,7 @@ class OverlayActivity : ComponentActivity() {
 
         setContent {
             val state by ReceiverStateBus.state.collectAsState()
+            var sawActiveOverlay by remember { mutableStateOf(state.overlayMode != OverlayMode.NONE) }
 
             BackHandler {
                 ReceiverStateBus.applyMessage(WsMessage.CloseOverlay)
@@ -82,8 +100,12 @@ class OverlayActivity : ComponentActivity() {
             }
 
             LaunchedEffect(state.overlayMode) {
-                if (state.overlayMode == OverlayMode.NONE) {
-                    finish()
+                if (state.overlayMode != OverlayMode.NONE) {
+                    sawActiveOverlay = true
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    if (sawActiveOverlay) finish()
                 }
             }
 
@@ -91,6 +113,7 @@ class OverlayActivity : ComponentActivity() {
                 when (state.overlayMode) {
                     OverlayMode.CANVAS, OverlayMode.LASER -> ReceiverCanvasOverlay(state)
                     OverlayMode.MEDIA -> ReceiverMediaPlayerOverlay(state)
+                    OverlayMode.MIRROR -> ReceiverMirrorOverlay(state)
                     OverlayMode.NONE -> IdleStandbyOverlay()
                 }
             }
@@ -306,6 +329,158 @@ private fun AudioNowPlayingView(
         Text(title, color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))
         Text(if (isPlaying) "Playing" else "Paused", color = Color(0xFF94A3B8), fontSize = 16.sp)
+    }
+}
+
+@Composable
+private fun ReceiverMirrorOverlay(state: ReceiverUiState) {
+    val streamUrl = state.mirrorStreamUrl ?: return
+    val audioUrl = state.mirrorAudioUrl
+    val ctx = LocalContext.current
+    val transform = state.transform.normalized()
+    var frameBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+
+    LaunchedEffect(audioUrl, state.mirrorAudioSampleRateHz, state.mirrorAudioChannels) {
+        if (audioUrl.isNullOrBlank()) return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            val sampleRate = state.mirrorAudioSampleRateHz.coerceIn(16000, 48000)
+            val channelOut = if (state.mirrorAudioChannels <= 1) AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO
+            val minBuf = AudioTrack.getMinBufferSize(
+                sampleRate,
+                channelOut,
+                AudioFormat.ENCODING_PCM_16BIT
+            ).coerceAtLeast(8192)
+
+            while (isActive) {
+                var conn: HttpURLConnection? = null
+                var track: AudioTrack? = null
+                try {
+                    conn = (URL(audioUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 3000
+                        readTimeout = 5000
+                        doInput = true
+                    }
+                    track = AudioTrack.Builder()
+                        .setAudioAttributes(
+                            AndroidAudioAttributes.Builder()
+                                .setUsage(AndroidAudioAttributes.USAGE_MEDIA)
+                                .setContentType(AndroidAudioAttributes.CONTENT_TYPE_MOVIE)
+                                .build()
+                        )
+                        .setAudioFormat(
+                            AudioFormat.Builder()
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setSampleRate(sampleRate)
+                                .setChannelMask(channelOut)
+                                .build()
+                        )
+                        .setBufferSizeInBytes(minBuf * 2)
+                        .setTransferMode(AudioTrack.MODE_STREAM)
+                        .build()
+                    track.play()
+
+                    val input = BufferedInputStream(conn.inputStream, 16 * 1024)
+                    val buf = ByteArray(4096)
+                    while (isActive) {
+                        val read = input.read(buf)
+                        if (read <= 0) break
+                        track.write(buf, 0, read)
+                    }
+                } catch (_: Throwable) {
+                    delay(400)
+                } finally {
+                    runCatching { track?.stop() }
+                    runCatching { track?.release() }
+                    runCatching { conn?.disconnect() }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(streamUrl) {
+        withContext(Dispatchers.IO) {
+            while (isActive) {
+                var conn: HttpURLConnection? = null
+                try {
+                    conn = (URL(streamUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 3000
+                        readTimeout = 5000
+                        doInput = true
+                    }
+                    val input = DataInputStream(BufferedInputStream(conn.inputStream, 64 * 1024))
+                    while (isActive) {
+                        var contentLength = -1
+                        while (true) {
+                            val line = readAsciiLine(input) ?: throw java.io.EOFException()
+                            if (line.isEmpty()) break
+                            if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                                contentLength = line.substringAfter(':').trim().toIntOrNull() ?: -1
+                            }
+                        }
+                        if (contentLength > 0) {
+                            val bytes = ByteArray(contentLength)
+                            input.readFully(bytes)
+                            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                            if (bmp != null) {
+                                frameBitmap = bmp.asImageBitmap()
+                            }
+                        }
+                    }
+                } catch (_: Throwable) {
+                    delay(400)
+                } finally {
+                    runCatching { conn?.disconnect() }
+                }
+            }
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxSize().background(Color.Black),
+        contentAlignment = Alignment.Center
+    ) {
+        val boxW = constraints.maxWidth.toFloat()
+        val boxH = constraints.maxHeight.toFloat()
+        val quarterTurn = transform.rotationDegrees == 90 || transform.rotationDegrees == 270
+        val (targetW, targetH) = computeAspectBox(
+            parentW = if (quarterTurn) boxH else boxW,
+            parentH = if (quarterTurn) boxW else boxH,
+            mode = transform.aspectMode
+        )
+
+        val bmp = frameBitmap
+        if (bmp != null) {
+            Image(
+                bitmap = bmp,
+                contentDescription = "Live Screen Mirror",
+                contentScale = when (transform.aspectMode) {
+                    AspectMode.FILL -> ContentScale.Crop
+                    AspectMode.STRETCH -> ContentScale.FillBounds
+                    else -> ContentScale.Fit
+                },
+                modifier = Modifier
+                    .size(
+                        (targetW / ctx.resources.displayMetrics.density).dp,
+                        (targetH / ctx.resources.displayMetrics.density).dp
+                    )
+                    .graphicsLayer { rotationZ = transform.rotationDegrees.toFloat() }
+            )
+        } else {
+            Text("Connecting to phone screen mirror...", color = Color(0xFF94A3B8), fontSize = 18.sp)
+        }
+    }
+}
+
+private fun readAsciiLine(input: DataInputStream): String? {
+    val sb = StringBuilder()
+    while (true) {
+        val b = input.read()
+        if (b == -1) return if (sb.isEmpty()) null else sb.toString()
+        if (b == '\n'.code) {
+            if (sb.isNotEmpty() && sb.last() == '\r') sb.deleteCharAt(sb.length - 1)
+            return sb.toString()
+        }
+        sb.append(b.toChar())
     }
 }
 

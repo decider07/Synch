@@ -33,5 +33,20 @@ class AndroidReceiverStateTest {
 
         assertTrue(Html5CanvasFallback.HTML.contains("DrawStrokeStart"))
         assertTrue(Html5CanvasFallback.HTML.contains("LaserMove"))
+
+        val mirrorStart = ReceiverStateBus.applyMessage(
+            WsMessage.MirrorStart(
+                streamUrl = "http://192.168.43.1:8080/mirror/stream.mjpeg",
+                audioStreamUrl = "http://192.168.43.1:8080/mirror/audio.pcm"
+            )
+        )
+        assertEquals(OverlayMode.MIRROR, mirrorStart.overlayMode)
+        assertEquals("http://192.168.43.1:8080/mirror/stream.mjpeg", mirrorStart.mirrorStreamUrl)
+        assertEquals("http://192.168.43.1:8080/mirror/audio.pcm", mirrorStart.mirrorAudioUrl)
+
+        val mirrorStop = ReceiverStateBus.applyMessage(WsMessage.MirrorStop)
+        assertEquals(OverlayMode.NONE, mirrorStop.overlayMode)
+        assertEquals(null, mirrorStop.mirrorStreamUrl)
+        assertEquals(null, mirrorStop.mirrorAudioUrl)
     }
 }

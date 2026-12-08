@@ -10,7 +10,8 @@ interface QueueItem {
 }
 
 export const App: React.FC = () => {
-  const [overlayMode, setOverlayMode] = useState<'NONE' | 'CANVAS' | 'LASER' | 'MEDIA'>('NONE');
+  const [overlayMode, setOverlayMode] = useState<'NONE' | 'CANVAS' | 'LASER' | 'MEDIA' | 'MIRROR'>('NONE');
+  const [mirrorUrl, setMirrorUrl] = useState<string | null>(null);
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [index, setIndex] = useState(0);
   const [rotation, setRotation] = useState(0);
@@ -56,6 +57,14 @@ export const App: React.FC = () => {
         case 'CanvasClear':
           setStrokes([]);
           break;
+        case 'MirrorStart':
+          setOverlayMode('MIRROR');
+          setMirrorUrl(String(msg.streamUrl || ''));
+          break;
+        case 'MirrorStop':
+          setOverlayMode('NONE');
+          setMirrorUrl(null);
+          break;
       }
     });
     return () => {
@@ -68,7 +77,11 @@ export const App: React.FC = () => {
 
   return (
     <View style={styles.root}>
-      {overlayMode === 'MEDIA' && current ? (
+      {overlayMode === 'MIRROR' && mirrorUrl ? (
+        <View style={[styles.mediaBox, { transform: [{ rotate: `${rotation}deg` }] }]}>
+          <Image source={{ uri: mirrorUrl }} style={styles.full} resizeMode={aspectMode === 'FILL' ? 'cover' : 'contain'} />
+        </View>
+      ) : overlayMode === 'MEDIA' && current ? (
         <View style={[styles.mediaBox, { transform: [{ rotate: `${rotation}deg` }] }]}>
           {current.kind === 'PHOTO' ? (
             <Image source={{ uri: current.url }} style={styles.full} resizeMode={aspectMode === 'FILL' ? 'cover' : 'contain'} />

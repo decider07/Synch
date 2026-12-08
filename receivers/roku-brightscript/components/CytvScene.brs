@@ -5,13 +5,17 @@ sub init()
     m.audioGroup = m.top.findNode("audioGroup")
     m.audioTitle = m.top.findNode("audioTitle")
     m.canvasGroup = m.top.findNode("canvasGroup")
+    m.mirrorTimer = m.top.findNode("mirrorTimer")
     m.laserDot = m.top.findNode("laserDot")
     m.queue = []
     m.currentIndex = 0
     m.rotationDeg = 0
     m.aspectMode = "FIT"
+    m.mirrorLatestUrl = ""
+    m.mirrorTick = 0
 
     m.videoPlayer.observeField("state", "onVideoStateChanged")
+    m.mirrorTimer.observeField("fire", "onMirrorTick")
 
     m.wsTask = CreateObject("roSGNode", "WsServerTask")
     m.wsTask.observeField("wsMessageJson", "onWsMessage")
@@ -55,7 +59,23 @@ sub onWsMessage()
         dot.color = "0x38BDF8FF"
         dot.translation = [msg.x * 1920, msg.y * 1080]
         m.canvasGroup.appendChild(dot)
+    else if msg.type = "MirrorStart"
+        m.videoPlayer.visible = false
+        m.audioGroup.visible = false
+        m.photoPoster.visible = true
+        m.mirrorLatestUrl = msg.streamUrl.replace("/stream.mjpeg", "/latest.jpg")
+        m.mirrorTimer.control = "start"
+        applyTransform()
+    else if msg.type = "MirrorStop"
+        m.mirrorTimer.control = "stop"
+        m.photoPoster.visible = false
     end if
+end sub
+
+sub onMirrorTick()
+    if m.mirrorLatestUrl = "" then return
+    m.mirrorTick = m.mirrorTick + 1
+    m.photoPoster.uri = m.mirrorLatestUrl + "?t=" + m.mirrorTick.toStr()
 end sub
 
 sub playCurrentItem()

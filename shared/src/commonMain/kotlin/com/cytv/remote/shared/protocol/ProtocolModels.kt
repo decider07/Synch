@@ -42,7 +42,8 @@ enum class OverlayMode {
     NONE,
     CANVAS,
     LASER,
-    MEDIA
+    MEDIA,
+    MIRROR
 }
 
 @Serializable
@@ -209,6 +210,23 @@ sealed class WsMessage {
     @Serializable
     @SerialName("MediaControl")
     data class MediaControl(val action: MediaControlAction) : WsMessage()
+
+    @Serializable
+    @SerialName("MirrorStart")
+    data class MirrorStart(
+        val streamUrl: String,
+        val width: Int = 1280,
+        val height: Int = 720,
+        val fps: Int = 20,
+        val jpegQuality: Int = 72,
+        val audioStreamUrl: String? = null,
+        val audioSampleRateHz: Int = 44100,
+        val audioChannels: Int = 2
+    ) : WsMessage()
+
+    @Serializable
+    @SerialName("MirrorStop")
+    data object MirrorStop : WsMessage()
 }
 
 object CytvProtocolCodec {

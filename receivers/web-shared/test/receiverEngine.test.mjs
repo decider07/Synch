@@ -44,4 +44,11 @@ test('web receiver state machine handles canvas, queue, and transforms', () => {
   const css = computeCssTransformAndFit(st.rotationDegrees, st.aspectMode, 1920, 1080);
   assert.equal(css.transformCss, 'rotate(90deg)');
   assert.equal(css.objectFit, 'contain');
+
+  st = reduceWebReceiverMessage(st, { type: 'MirrorStart', streamUrl: 'http://192.168.43.1:8080/mirror/stream.mjpeg' });
+  assert.equal(st.overlayMode, 'MIRROR');
+  assert.equal(st.mirrorStreamUrl, 'http://192.168.43.1:8080/mirror/stream.mjpeg');
+  st = reduceWebReceiverMessage(st, { type: 'MirrorStop' });
+  assert.equal(st.overlayMode, 'NONE');
+  assert.equal(st.mirrorStreamUrl, null);
 });

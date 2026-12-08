@@ -11,6 +11,7 @@
       <Label id="audioTitle" text="" translation="[120, 480]" width="1680" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" />
     </Group>
     <Group id="canvasGroup" />
+    <Timer id="mirrorTimer" repeat="true" duration="0.1" />
     <Rectangle id="laserDot" width="24" height="24" color="0xFF2D55FF" visible="false" />
     <Label id="hudLabel" text="CYTV Roku Receiver (:8765) • Back to Exit" translation="[60, 990]" color="0x94A3B8FF" />
   </children>

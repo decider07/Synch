@@ -152,43 +152,52 @@ class ReceiverService : Service() {
     }
 
     private fun startHttpAndWsServer() {
-        server = embeddedServer(CIO, port = CytvConstants.RECEIVER_PORT, host = "0.0.0.0") {
-            install(WebSockets)
-            routing {
-                get("/ping") {
-                    call.respondText(
-                        CytvProtocolCodec.json.encodeToString(ReceiverStatus.serializer(), currentStatus()),
-                        ContentType.Application.Json
-                    )
-                }
+        scope.launch {
+            server = embeddedServer(CIO, port = CytvConstants.RECEIVER_PORT, host = "0.0.0.0") {
+                install(WebSockets)
+                routing {
+                    get("/ping") {
+                        call.respondText(
+                            CytvProtocolCodec.json.encodeToString(ReceiverStatus.serializer(), currentStatus()),
+                            ContentType.Application.Json
+                        )
+                    }
 
-                get("/canvas") {
-                    call.respondText(Html5CanvasFallback.HTML, ContentType.Text.Html)
-                }
+                    get("/canvas") {
+                        call.respondText(Html5CanvasFallback.HTML, ContentType.Text.Html)
+                    }
 
-                webSocket("/ws") {
-                    send(Frame.Text(CytvProtocolCodec.encode(WsMessage.Pong(currentStatus()))))
-                    for (frame in incoming) {
-                        if (frame !is Frame.Text) continue
-                        val msg = runCatching { CytvProtocolCodec.decode(frame.readText()) }.getOrNull() ?: continue
-                        if (msg is WsMessage.Ping) {
-                            send(Frame.Text(CytvProtocolCodec.encode(WsMessage.Pong(currentStatus()))))
-                            continue
-                        }
-                        val nextState = ReceiverStateBus.applyMessage(msg)
-                        mainHandler.post {
-                            laserDotView?.updateLaser(nextState.laser)
-                            if (nextState.overlayMode == OverlayMode.CANVAS || nextState.overlayMode == OverlayMode.MEDIA) {
-                                val intent = Intent(this@ReceiverService, OverlayActivity::class.java).apply {
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    webSocket("/ws") {
+                        send(Frame.Text(CytvProtocolCodec.encode(WsMessage.Pong(currentStatus()))))
+                        for (frame in incoming) {
+                            if (frame !is Frame.Text) continue
+                            val msg = runCatching { CytvProtocolCodec.decode(frame.readText()) }.getOrNull() ?: continue
+                            if (msg is WsMessage.Ping) {
+                                send(Frame.Text(CytvProtocolCodec.encode(WsMessage.Pong(currentStatus()))))
+                                continue
+                            }
+                            val nextState = ReceiverStateBus.applyMessage(msg)
+                            mainHandler.post {
+                                laserDotView?.updateLaser(nextState.laser)
+                                if (nextState.overlayMode == OverlayMode.CANVAS ||
+                                    nextState.overlayMode == OverlayMode.MEDIA ||
+                                    nextState.overlayMode == OverlayMode.MIRROR
+                                ) {
+                                    val intent = Intent(this@ReceiverService, OverlayActivity::class.java).apply {
+                                        addFlags(
+                                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                                                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                                Intent.FLAG_ACTIVITY_NO_ANIMATION
+                                        )
+                                    }
+                                    startActivity(intent)
                                 }
-                                startActivity(intent)
                             }
                         }
                     }
                 }
-            }
-        }.start(wait = false)
+            }.start(wait = false)
+        }
     }
 
     private fun startUdpDiscoveryResponder() {

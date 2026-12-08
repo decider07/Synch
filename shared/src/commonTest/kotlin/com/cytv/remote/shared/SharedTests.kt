@@ -62,7 +62,16 @@ class ProtocolAndStateTests {
                 loopQueue = true
             ),
             WsMessage.MediaSetTransform(270, AspectMode.RATIO_21_9),
-            WsMessage.MediaControl(MediaControlAction.ROTATE_CW)
+            WsMessage.MediaControl(MediaControlAction.ROTATE_CW),
+            WsMessage.MirrorStart(
+                streamUrl = "http://192.168.43.1:8080/mirror/stream.mjpeg",
+                width = 1280,
+                height = 720,
+                fps = 20,
+                jpegQuality = 72,
+                audioStreamUrl = "http://192.168.43.1:8080/mirror/audio.pcm"
+            ),
+            WsMessage.MirrorStop
         )
 
         for (msg in messages) {
@@ -127,6 +136,24 @@ class ProtocolAndStateTests {
         state = reducer.reduce(state, WsMessage.MediaControl(MediaControlAction.CYCLE_ASPECT))
         assertEquals(90, state.transform.rotationDegrees)
         assertEquals(AspectMode.FILL, state.transform.aspectMode)
+
+        state = reducer.reduce(
+            state,
+            WsMessage.MirrorStart(
+                streamUrl = "http://192.168.43.1:8080/mirror/stream.mjpeg",
+                audioStreamUrl = "http://192.168.43.1:8080/mirror/audio.pcm"
+            )
+        )
+        assertEquals(OverlayMode.MIRROR, state.overlayMode)
+        assertEquals("http://192.168.43.1:8080/mirror/stream.mjpeg", state.mirrorStreamUrl)
+        assertEquals("http://192.168.43.1:8080/mirror/audio.pcm", state.mirrorAudioUrl)
+        assertTrue(state.isPlaying)
+
+        state = reducer.reduce(state, WsMessage.MirrorStop)
+        assertEquals(OverlayMode.NONE, state.overlayMode)
+        assertNull(state.mirrorStreamUrl)
+        assertNull(state.mirrorAudioUrl)
+        assertFalse(state.isPlaying)
     }
 
     @Test

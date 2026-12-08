@@ -54,7 +54,12 @@ struct TvOsReceiverApp: App {
             ZStack {
                 Color(red: 0.03, green: 0.04, blue: 0.07).ignoresSafeArea()
 
-                if let item = server.queue.indices.contains(server.currentIndex) ? server.queue[server.currentIndex] : nil,
+                if let mirrorStr = server.mirrorStreamUrl,
+                   let latestUrl = URL(string: mirrorStr.replacingOccurrences(of: "/stream.mjpeg", with: "/latest.jpg")) {
+                    AsyncImage(url: latestUrl) { img in
+                        img.resizable().scaledToFit().rotationEffect(.degrees(server.rotationDegrees))
+                    } placeholder: { Text("Mirroring starting...").foregroundColor(.gray) }
+                } else if let item = server.queue.indices.contains(server.currentIndex) ? server.queue[server.currentIndex] : nil,
                    let url = URL(string: item.url) {
                     if item.kind == "PHOTO" {
                         AsyncImage(url: url) { img in

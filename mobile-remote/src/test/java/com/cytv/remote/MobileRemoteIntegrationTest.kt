@@ -74,6 +74,42 @@ class MobileRemoteIntegrationTest {
                 assertEquals(416, resp.code)
                 assertEquals("bytes */26", resp.header("Content-Range"))
             }
+
+            // 5. Screen Mirror endpoints (/mirror, /mirror/latest.jpg, /mirror/audio.pcm)
+            client.newCall(Request.Builder().url("http://127.0.0.1:$port/mirror").build()).execute().use { resp ->
+                assertEquals(200, resp.code)
+                val html = resp.body?.string().orEmpty()
+                assertTrue(html.contains("/mirror/stream.mjpeg"))
+                assertTrue(html.contains("/mirror/audio.pcm"))
+            }
+            val fakeJpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x41, 0x42, 0xFF.toByte(), 0xD9.toByte())
+            server.publishMirrorFrame(fakeJpeg)
+            client.newCall(Request.Builder().url("http://127.0.0.1:$port/mirror/latest.jpg").build()).execute().use { resp ->
+                assertEquals(200, resp.code)
+                assertEquals("image/jpeg", resp.header("Content-Type")?.substringBefore(';'))
+                assertEquals(fakeJpeg.size, resp.body?.bytes()?.size)
+            }
+
+            val audioSample = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8)
+            val audioReader = Thread {
+                val conn = java.net.URL("http://127.0.0.1:$port/mirror/audio.pcm").openConnection() as java.net.HttpURLConnection
+                conn.readTimeout = 2000
+                conn.inputStream.use { stream ->
+                    val buf = ByteArray(8)
+                    var total = 0
+                    while (total < 8) {
+                        val n = stream.read(buf, total, 8 - total)
+                        if (n <= 0) break
+                        total += n
+                    }
+                    assertEquals(8, total)
+                    assertEquals(audioSample.toList(), buf.toList())
+                }
+            }
+            audioReader.start()
+            Thread.sleep(150)
+            server.publishMirrorAudioChunk(audioSample)
+            audioReader.join(2500)
         } finally {
             server.stop()
         }
