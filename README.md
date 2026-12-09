@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/synch-banner.png" alt="Synch — Universal Smart TV Remote" width="100%" />
+  <img src="docs/assets/synch-banner.jpg" alt="Synch — Universal Smart TV Remote" width="100%" />
 </p>
 
 <p align="center">
@@ -14,18 +14,8 @@
   <strong>Offline-capable, zero-router Smart TV remote control, live drawing &amp; laser presenter, local screen/media casting, and Wake-on-LAN — unified in a dark Monolith UI.</strong>
 </p>
 
----
-
-## Screenshots
-
 <p align="center">
-  <img src="docs/screenshots/remote.jpg" alt="Remote Control" width="170" />
-  <img src="docs/screenshots/trackpad_inline.jpg" alt="Inline Trackpad" width="170" />
-  <img src="docs/screenshots/trackpad_fullscreen.jpg" alt="Fullscreen Trackpad" width="170" />
-  <img src="docs/screenshots/canvas.jpg" alt="Live Canvas & Laser" width="170" />
-  <img src="docs/screenshots/color_palette.jpg" alt="2D HSV Color Palette" width="170" />
-  <img src="docs/screenshots/media.jpg" alt="Media & Screen Mirror" width="170" />
-  <img src="docs/screenshots/connect_tv.jpg" alt="Auto-Detect Connect TV" width="170" />
+  <a href="https://github.com/decider07/Synch/releases/tag/v2.0.0">Download Synch v2.0.0 APKs &amp; View Screenshots →</a>
 </p>
 
 ---
