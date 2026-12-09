@@ -21,7 +21,6 @@
 <p align="center">
   <img src="docs/screenshots/remote.jpg" alt="Remote Control" width="180" />
   <img src="docs/screenshots/canvas.jpg" alt="Live Canvas & Laser" width="180" />
-  <img src="docs/screenshots/media.jpg" alt="Media & Screen Mirror" width="180" />
 </p>
 
 ---
