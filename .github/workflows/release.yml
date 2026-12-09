@@ -46,7 +46,9 @@ jobs:
           node-version: '20'
 
       - name: Run unit tests & build Android APKs
-        run: ./gradlew :mobile-remote:testDebugUnitTest :mobile-remote:assembleDebug :receivers:android-fireos:assembleDebug --console=plain
+        run: |
+          chmod +x gradlew
+          ./gradlew :mobile-remote:testDebugUnitTest :mobile-remote:assembleDebug :receivers:android-fireos:assembleDebug --console=plain
 
       - name: Package TV web & Roku receivers
         run: |
