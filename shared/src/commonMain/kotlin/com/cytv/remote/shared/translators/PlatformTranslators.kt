@@ -118,14 +118,6 @@ object PlatformTranslators {
         RemoteKey.VOICE -> 231
     }
 
-    fun buildSmartTubeSearchCommand(query: String, packageName: String = "com.teamsmart.videomanager.tv"): String {
-        val encoded = urlEncode(query.trim())
-        val escapedArg = escapePosixShellArg(query.trim())
-        return "am start -n $packageName/com.liskovsoft.smartyoutubetv2.tv.ui.main.SplashActivity " +
-            "-a android.intent.action.SEARCH --es query $escapedArg || " +
-            "am start -a android.intent.action.VIEW -d 'https://www.youtube.com/results?search_query=$encoded' $packageName"
-    }
-
     fun buildYouTubeSearchCommand(query: String, packageName: String = "com.google.android.youtube.tv"): String {
         val encoded = urlEncode(query.trim())
         return "am start -a android.intent.action.VIEW -d 'https://www.youtube.com/results?search_query=$encoded' $packageName"

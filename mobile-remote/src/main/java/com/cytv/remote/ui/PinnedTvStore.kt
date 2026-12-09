@@ -75,12 +75,19 @@ class PinnedTvStore(context: Context) {
 
     fun hasCustomShortcuts(tvKey: String): Boolean = prefs.contains("shortcuts_$tvKey")
 
+    fun hasCachedApps(tvKey: String): Boolean = prefs.contains("apps_$tvKey")
+
     fun getShortcuts(tvKey: String?, platform: TvPlatform): List<AppShortcut> {
-        val key = if (tvKey != null) "shortcuts_$tvKey" else "shortcuts_json"
-        val raw = prefs.getString(key, null) ?: return DefaultAppShortcuts.forPlatform(platform)
-        return runCatching {
-            CytvProtocolCodec.json.decodeFromString<List<AppShortcut>>(raw)
-        }.getOrDefault(DefaultAppShortcuts.forPlatform(platform))
+        if (tvKey == null) return DefaultAppShortcuts.forPlatform(platform)
+        val raw = prefs.getString("shortcuts_$tvKey", null)
+        if (raw != null) {
+            return runCatching {
+                CytvProtocolCodec.json.decodeFromString<List<AppShortcut>>(raw)
+            }.getOrDefault(DefaultAppShortcuts.forPlatform(platform))
+        }
+        val cachedApps = getDiscoveredApps(tvKey)
+        if (cachedApps.isNotEmpty()) return cachedApps.take(6)
+        return DefaultAppShortcuts.forPlatform(platform)
     }
 
     fun saveShortcuts(tvKey: String?, shortcuts: List<AppShortcut>) {

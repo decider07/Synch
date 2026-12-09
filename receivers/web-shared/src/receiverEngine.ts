@@ -36,6 +36,7 @@ export interface WebReceiverState {
   rotationDegrees: number;
   aspectMode: AspectMode;
   mirrorStreamUrl: string | null;
+  mirrorAudioUrl: string | null;
 }
 
 export function createInitialWebReceiverState(): WebReceiverState {
@@ -49,7 +50,8 @@ export function createInitialWebReceiverState(): WebReceiverState {
     isPlaying: false,
     rotationDegrees: 0,
     aspectMode: 'FIT',
-    mirrorStreamUrl: null
+    mirrorStreamUrl: null,
+    mirrorAudioUrl: null
   };
 }
 
@@ -187,6 +189,7 @@ export function reduceWebReceiverMessage(state: WebReceiverState, msg: Record<st
         ...state,
         overlayMode: 'MIRROR',
         mirrorStreamUrl: String(msg.streamUrl ?? ''),
+        mirrorAudioUrl: msg.audioStreamUrl ? String(msg.audioStreamUrl) : null,
         isPlaying: true
       };
     case 'MirrorStop':
@@ -194,6 +197,7 @@ export function reduceWebReceiverMessage(state: WebReceiverState, msg: Record<st
         ...state,
         overlayMode: state.overlayMode === 'MIRROR' ? 'NONE' : state.overlayMode,
         mirrorStreamUrl: null,
+        mirrorAudioUrl: null,
         isPlaying: state.overlayMode === 'MIRROR' ? false : state.isPlaying
       };
     default:

@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -39,7 +40,8 @@ import javax.net.ssl.X509TrustManager
  * LG webOS (4-24) SSAP driver (ws://3000 / wss://3001) + dedicated PointerInputSocket for real trackpad cursor control.
  */
 class WebOsDriver(
-    private val onClientKeyReceived: (host: String, clientKey: String) -> Unit = { _, _ -> }
+    private val onClientKeyReceived: (host: String, clientKey: String) -> Unit = { _, _ -> },
+    private val onModelNameReceived: (host: String, modelName: String) -> Unit = { _, _ -> }
 ) : TvControlDriver {
 
     override val platform = TvPlatform.WEBOS
@@ -58,6 +60,7 @@ class WebOsDriver(
     private var ssapSocket: WebSocket? = null
     private var pointerSocket: WebSocket? = null
     private var hostIp = ""
+    private var isMuted = false
     private val reqCounter = AtomicInteger(1)
     private var pendingLaunchPointsId: String? = null
     private var pendingLaunchPoints: CompletableDeferred<List<AppShortcut>>? = null
@@ -128,6 +131,25 @@ class WebOsDriver(
                                 uri = "ssap://com.webos.service.networkinput/getPointerInputSocket"
                             )
                         )
+                        // Query modelName and subscribe to volume/mute state
+                        webSocket.send(
+                            PlatformTranslators.buildWebOsRequest(
+                                id = "sys_info",
+                                uri = "ssap://system/getSystemInfo"
+                            )
+                        )
+                        webSocket.send(
+                            """{"id":"vol_sub","type":"subscribe","uri":"ssap://audio/getVolume"}"""
+                        )
+                    } else if (id == "sys_info" && payload != null) {
+                        val model = payload["modelName"]?.jsonPrimitive?.content?.trim()
+                        if (!model.isNullOrBlank()) {
+                            onModelNameReceived(hostIp, model)
+                        }
+                    } else if (id == "vol_sub" && payload != null) {
+                        val muted = payload["muted"]?.jsonPrimitive?.booleanOrNull
+                            ?: payload["volumeStatus"]?.jsonObject?.get("muteStatus")?.jsonPrimitive?.booleanOrNull
+                        if (muted != null) isMuted = muted
                     } else if (id == "ptr_sock" && payload != null) {
                         val socketPath = payload["socketPath"]?.jsonPrimitive?.content
                         if (!pointerPathReady.isCompleted) pointerPathReady.complete(socketPath)
@@ -190,9 +212,13 @@ class WebOsDriver(
         when (key) {
             RemoteKey.VOL_UP -> ssap.send(PlatformTranslators.buildWebOsRequest(id, "ssap://audio/volumeUp"))
             RemoteKey.VOL_DOWN -> ssap.send(PlatformTranslators.buildWebOsRequest(id, "ssap://audio/volumeDown"))
-            RemoteKey.MUTE -> ssap.send(
-                PlatformTranslators.buildWebOsRequest(id, "ssap://audio/setMute", buildJsonObject { put("mute", true) })
-            )
+            RemoteKey.MUTE -> {
+                val nextMute = !isMuted
+                isMuted = nextMute
+                ssap.send(
+                    PlatformTranslators.buildWebOsRequest(id, "ssap://audio/setMute", buildJsonObject { put("mute", nextMute) })
+                )
+            }
             RemoteKey.POWER -> ssap.send(PlatformTranslators.buildWebOsRequest(id, "ssap://system/turnOff"))
             RemoteKey.HOME -> ssap.send(
                 PlatformTranslators.buildWebOsRequest(
@@ -321,6 +347,18 @@ class WebOsDriver(
                 pendingConnStatusId = null
             }
         }?.takeIf { it != "00:00:00:00:00:00" }
+    }
+
+    override suspend fun openBrowserUrl(url: String): Result<Unit> {
+        val ssap = ssapSocket ?: return Result.failure(IllegalStateException("webOS not connected"))
+        val sent = ssap.send(
+            PlatformTranslators.buildWebOsRequest(
+                id = "open_${reqCounter.getAndIncrement()}",
+                uri = "ssap://system.launcher/open",
+                payload = buildJsonObject { put("target", url) }
+            )
+        )
+        return if (sent) Result.success(Unit) else Result.failure(IllegalStateException("webOS browser open failed"))
     }
 
     override suspend fun castMediaUrl(url: String, title: String, mimeType: String): Result<Unit> =

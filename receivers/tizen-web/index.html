@@ -20,6 +20,7 @@
       <video id="vid" autoplay playsinline style="display:none"></video>
       <img id="pic" style="display:none" alt="" />
       <audio id="aud" autoplay style="display:none"></audio>
+      <audio id="mirror-aud" autoplay style="display:none"></audio>
       <div id="audio-card"><h2 id="aud-title"></h2><p id="aud-sub"></p></div>
     </div>
     <canvas id="canvas"></canvas>
@@ -30,6 +31,7 @@
     import { createInitialWebReceiverState, reduceWebReceiverMessage, computeCssTransformAndFit } from '../web-shared/dist/receiverEngine.js';
     let state = createInitialWebReceiverState();
     const vid = document.getElementById('vid'), pic = document.getElementById('pic'), aud = document.getElementById('aud');
+    const mirrorAud = document.getElementById('mirror-aud');
     const audioCard = document.getElementById('audio-card'), container = document.getElementById('media-container');
     const canvas = document.getElementById('canvas'), ctx = canvas.getContext('2d'), laser = document.getElementById('laser');
     const statusEl = document.getElementById('status');
@@ -64,7 +66,16 @@
       if (state.overlayMode === 'MIRROR' && state.mirrorStreamUrl) {
         pic.style.display = 'block'; pic.style.objectFit = fit.objectFit;
         if (pic.src !== state.mirrorStreamUrl) pic.src = state.mirrorStreamUrl;
+        if (state.mirrorAudioUrl) {
+          if (mirrorAud.src !== state.mirrorAudioUrl) {
+            mirrorAud.src = state.mirrorAudioUrl;
+            mirrorAud.play().catch(()=>{});
+          }
+        } else if (mirrorAud.src) {
+          mirrorAud.pause(); mirrorAud.removeAttribute('src');
+        }
       } else if (state.overlayMode === 'MEDIA' && item) {
+        if (mirrorAud.src) { mirrorAud.pause(); mirrorAud.removeAttribute('src'); }
         if (item.kind === 'VIDEO') {
           vid.style.display = 'block'; vid.style.objectFit = fit.objectFit;
           if (vid.src !== item.url) vid.src = item.url;
@@ -78,6 +89,8 @@
           if (aud.src !== item.url) aud.src = item.url;
           state.isPlaying ? aud.play().catch(()=>{}) : aud.pause();
         }
+      } else {
+        if (mirrorAud.src) { mirrorAud.pause(); mirrorAud.removeAttribute('src'); }
       }
     }
 
@@ -86,12 +99,18 @@
       if (e.keyCode === 10009 || e.keyCode === 461 || e.key === 'Escape') {
         if (window.tizen) window.tizen.application.getCurrentApplication().exit();
         else if (window.webOS) window.webOS.platformBack();
+      } else {
+        if (mirrorAud.src) { mirrorAud.pause(); mirrorAud.removeAttribute('src'); }
       }
     });
 
-    const wsUrl = (location.protocol === 'https:' ? 'wss://' : 'ws://') + (location.host || '127.0.0.1:8765') + '/ws';
+    const params = new URLSearchParams(location.search);
+    const wsParam = params.get('ws');
+    const wsUrl = wsParam
+      ? wsParam
+      : (location.protocol === 'https:' ? 'wss://' : 'ws://') + (location.host || '127.0.0.1:8765') + '/ws';
     const ws = new WebSocket(wsUrl);
-    ws.onopen = () => statusEl.textContent = 'CYTV Connected (' + wsUrl + ')';
+    ws.onopen = () => statusEl.textContent = 'Synch Receiver Connected (' + wsUrl + ')';
     ws.onmessage = (ev) => { state = reduceWebReceiverMessage(state, JSON.parse(ev.data)); render(); };
   </script>
 </body>

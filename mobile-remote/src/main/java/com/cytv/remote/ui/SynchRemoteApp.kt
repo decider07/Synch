@@ -66,7 +66,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cytv.remote.shared.driver.DriverConnectionState
-import com.cytv.remote.shared.driver.TextInputMode
 import com.cytv.remote.ui.screens.CanvasAndLaserScreen
 import com.cytv.remote.ui.screens.MediaDropScreen
 import com.cytv.remote.ui.screens.RemoteAndTrackpadScreen
@@ -92,8 +91,7 @@ fun SynchRemoteApp(viewModel: RemoteViewModel) {
                     ?.firstOrNull()
                     ?.trim()
                 if (!spoken.isNullOrBlank()) {
-                    viewModel.onTextDraftChanged(spoken)
-                    viewModel.sendTextAction(TextInputMode.APP_DIRECT_SEARCH)
+                    viewModel.handleSpokenVoiceQuery(spoken)
                 }
             }
         }

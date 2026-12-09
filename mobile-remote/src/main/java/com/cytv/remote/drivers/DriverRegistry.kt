@@ -40,13 +40,14 @@ object DriverFactory {
     fun create(
         platform: TvPlatform,
         context: Context? = null,
-        onPairingSecret: (host: String, secret: String) -> Unit = { _, _ -> }
+        onPairingSecret: (host: String, secret: String) -> Unit = { _, _ -> },
+        onModelNameReceived: (host: String, modelName: String) -> Unit = { _, _ -> }
     ): TvControlDriver = when (platform) {
         TvPlatform.ANDROID_TV, TvPlatform.GOOGLE_TV, TvPlatform.FIRE_OS ->
             AndroidTvFireOsDriver(context, platform)
         TvPlatform.VEGA_OS -> VegaOsDriver(context)
         TvPlatform.TIZEN -> TizenDriver(onPairingSecret)
-        TvPlatform.WEBOS -> WebOsDriver(onPairingSecret)
+        TvPlatform.WEBOS -> WebOsDriver(onPairingSecret, onModelNameReceived)
         TvPlatform.ROKU -> RokuEcpDriver()
         TvPlatform.VIDAA -> VidaaDriver()
         TvPlatform.TVOS -> TvOsDriver()

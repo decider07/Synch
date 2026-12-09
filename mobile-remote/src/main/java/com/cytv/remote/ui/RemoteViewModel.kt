@@ -32,7 +32,6 @@ import com.cytv.remote.shared.driver.PointerAction
 import com.cytv.remote.shared.driver.RemoteKey
 import com.cytv.remote.shared.driver.TextInputMode
 import com.cytv.remote.shared.driver.TvControlDriver
-import com.cytv.remote.shared.driver.VoiceTargetMode
 import com.cytv.remote.shared.http.HttpRangeParser
 import com.cytv.remote.shared.protocol.AspectMode
 import com.cytv.remote.shared.protocol.CytvConstants
@@ -74,7 +73,6 @@ data class PhoneUiState(
     val receiverConnected: Boolean = false,
     val statusMessage: String = "Tap Scan to find TVs on hotspot or LAN",
     val trackpadSensitivity: Float = 1.4f,
-    val voiceMode: VoiceTargetMode = VoiceTargetMode.ACTIVE_APP,
     val isListeningVoice: Boolean = false,
     val liveTypeEnabled: Boolean = false,
     val textDraft: String = "",
@@ -104,6 +102,8 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private var activeDriver: TvControlDriver? = null
     private var heartbeatJob: Job? = null
     private var wakeJob: Job? = null
+    private var liveTypeJob: Job? = null
+    private var webBrowserLaunchedForSession = false
     private var previousLiveText = ""
     private var activeStrokeId: String? = null
     private var speechRecognizer: SpeechRecognizer? = null
@@ -134,6 +134,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     val uiState: StateFlow<PhoneUiState> = _uiState.asStateFlow()
 
     init {
+        SharedMediaServerHolder.setAssets(application.assets)
         refreshLocalIp()
         initialPinnedTv?.let { cachedTv ->
             viewModelScope.launch {
@@ -142,7 +143,14 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         }
         viewModelScope.launch {
             receiverWs.connected.collect { ok ->
-                _uiState.update { it.copy(receiverConnected = ok) }
+                val webOk = SharedMediaServerHolder.instance.webClientCount.value > 0
+                _uiState.update { it.copy(receiverConnected = ok || webOk) }
+            }
+        }
+        viewModelScope.launch {
+            SharedMediaServerHolder.instance.webClientCount.collect { count ->
+                val wsOk = receiverWs.connected.value
+                _uiState.update { it.copy(receiverConnected = wsOk || count > 0) }
             }
         }
         viewModelScope.launch {
@@ -204,6 +212,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             wakeJob?.cancel()
             heartbeatJob?.cancel()
+            webBrowserLaunchedForSession = false
             activeDriver?.disconnect()
             receiverWs.disconnect()
 
@@ -228,7 +237,21 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             val driver = DriverFactory.create(
                 platform = tvWithMac.platform,
                 context = getApplication(),
-                onPairingSecret = { host, secret -> store.savePairingSecret(host, secret) }
+                onPairingSecret = { host, secret -> store.savePairingSecret(host, secret) },
+                onModelNameReceived = { host, modelName ->
+                    val display = if (modelName.startsWith("LG", ignoreCase = true)) {
+                        modelName
+                    } else {
+                        "LG $modelName"
+                    }
+                    store.pinnedName = display
+                    _uiState.update { cur ->
+                        val curTv = cur.connectedTv
+                        if (curTv?.ip == host) {
+                            cur.copy(connectedTv = curTv.copy(name = display))
+                        } else cur
+                    }
+                }
             )
             activeDriver = driver
 
@@ -262,7 +285,9 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             }
 
             if (driverRes.isSuccess) {
-                refreshInstalledApps()
+                if (!store.hasCachedApps(tvKey)) {
+                    refreshInstalledApps(manual = false)
+                }
                 launch {
                     val capturedMac = runCatching { driver.fetchMacAddress() }.getOrNull()
                     if (!capturedMac.isNullOrBlank()) {
@@ -434,7 +459,9 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                             statusMessage = "Connected (${tv.name} woke up)"
                         )
                     }
-                    refreshInstalledApps()
+                    if (!store.hasCachedApps(store.tvKey(tv))) {
+                        refreshInstalledApps(manual = false)
+                    }
                     startHeartbeatLoop(tv)
                     break
                 }
@@ -459,43 +486,74 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(trackpadSensitivity = value.coerceIn(0.4f, 3.5f)) }
     }
 
-    fun setVoiceMode(mode: VoiceTargetMode) {
-        _uiState.update { it.copy(voiceMode = mode) }
-    }
-
     fun setLiveTypeEnabled(enabled: Boolean) {
+        liveTypeJob?.cancel()
         previousLiveText = _uiState.value.textDraft
         _uiState.update { it.copy(liveTypeEnabled = enabled) }
     }
 
     fun onTextDraftChanged(next: String) {
-        val prev = previousLiveText
         _uiState.update { it.copy(textDraft = next) }
         if (_uiState.value.liveTypeEnabled) {
-            previousLiveText = next
-            viewModelScope.launch {
-                activeDriver?.sendLiveDiff(prev, next)
+            liveTypeJob?.cancel()
+            liveTypeJob = viewModelScope.launch {
+                delay(70)
+                val prev = previousLiveText
+                if (prev != next) {
+                    previousLiveText = next
+                    activeDriver?.sendLiveDiff(prev, next)
+                }
             }
         }
+    }
+
+    fun clearTextDraft() {
+        val prev = previousLiveText
+        liveTypeJob?.cancel()
+        previousLiveText = ""
+        _uiState.update { it.copy(textDraft = "") }
+        if (_uiState.value.liveTypeEnabled && prev.isNotEmpty()) {
+            viewModelScope.launch {
+                activeDriver?.sendLiveDiff(prev, "")
+            }
+        }
+    }
+
+    fun submitText() {
+        val text = _uiState.value.textDraft
+        if (text.isBlank()) {
+            sendKey(RemoteKey.OK, false)
+            return
+        }
+        viewModelScope.launch {
+            if (_uiState.value.liveTypeEnabled) {
+                liveTypeJob?.cancel()
+                val prev = previousLiveText
+                if (prev != text) {
+                    previousLiveText = text
+                    activeDriver?.sendLiveDiff(prev, text)
+                }
+                activeDriver?.sendKey(RemoteKey.OK, false)
+            } else {
+                activeDriver?.sendText(text, TextInputMode.ENTER_SUBMIT, null)
+            }
+        }
+    }
+
+    fun sendTvVoiceKey() {
+        sendKey(RemoteKey.VOICE, false)
     }
 
     fun sendTextAction(mode: TextInputMode) {
         val text = _uiState.value.textDraft
         if (text.isBlank()) return
-        val pkgHint = if (_uiState.value.voiceMode == VoiceTargetMode.SMARTTUBE_DIRECT) {
-            "com.teamsmart.videomanager.tv"
-        } else null
         viewModelScope.launch {
-            activeDriver?.sendText(text, mode, pkgHint)
+            activeDriver?.sendText(text, mode, null)
         }
     }
 
     fun startVoiceRecognition(onNeedSystemFallback: () -> Unit) {
         val ctx = getApplication<Application>()
-        if (_uiState.value.voiceMode == VoiceTargetMode.PLATFORM_VOICE) {
-            sendKey(RemoteKey.VOICE, false)
-            return
-        }
         if (!SpeechRecognizer.isRecognitionAvailable(ctx)) {
             onNeedSystemFallback()
             return
@@ -535,13 +593,15 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     fun handleSpokenVoiceQuery(query: String) {
         _uiState.update { it.copy(textDraft = query) }
-        val pkgHint = when (_uiState.value.voiceMode) {
-            VoiceTargetMode.SMARTTUBE_DIRECT -> "com.teamsmart.videomanager.tv"
-            VoiceTargetMode.ACTIVE_APP -> null
-            VoiceTargetMode.PLATFORM_VOICE -> null
-        }
         viewModelScope.launch {
-            activeDriver?.sendText(query, TextInputMode.APP_DIRECT_SEARCH, pkgHint)
+            if (_uiState.value.liveTypeEnabled) {
+                val prev = previousLiveText
+                previousLiveText = query
+                activeDriver?.sendLiveDiff(prev, query)
+                activeDriver?.sendKey(RemoteKey.OK, false)
+            } else {
+                activeDriver?.sendText(query, TextInputMode.ENTER_SUBMIT, null)
+            }
         }
     }
 
@@ -555,35 +615,67 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun currentTvKey(): String? = _uiState.value.connectedTv?.let { store.tvKey(it) }
 
-    fun refreshInstalledApps() {
+    fun refreshInstalledApps(manual: Boolean = true) {
         val driver = activeDriver ?: return
         val tv = _uiState.value.connectedTv ?: return
         val tvKey = store.tvKey(tv)
         viewModelScope.launch {
-            _uiState.update { it.copy(isFetchingApps = true) }
+            _uiState.update {
+                it.copy(
+                    isFetchingApps = true,
+                    statusMessage = if (manual) "Refreshing installed apps on ${tv.name}..." else it.statusMessage
+                )
+            }
             val fetched = runCatching { driver.fetchInstalledApps() }.getOrDefault(emptyList())
             if (fetched.isNotEmpty()) {
+                val previousApps = store.getDiscoveredApps(tvKey)
+                val prevIds = previousApps.map { it.id }.toSet()
+                val fetchedIds = fetched.map { it.id }.toSet()
+                val addedCount = (fetchedIds - prevIds).size
+                val removedCount = (prevIds - fetchedIds).size
+
                 store.saveDiscoveredApps(tvKey, fetched)
+
                 val nextShortcuts = if (store.hasCustomShortcuts(tvKey)) {
-                    _uiState.value.shortcuts
+                    // Preserve user-pinned order, prune uninstalled discovered apps, keep custom manual IDs
+                    val kept = _uiState.value.shortcuts.filter { sc ->
+                        sc.id in fetchedIds || !sc.id.startsWith("${tv.platform.name.lowercase()}_") &&
+                            !sc.id.startsWith("android_") && !sc.id.startsWith("tizen_") &&
+                            !sc.id.startsWith("webos_") && !sc.id.startsWith("roku_")
+                    }
+                    val missing = fetched.filter { f -> kept.none { it.id == f.id } }
+                    (kept + missing.take((6 - kept.size).coerceAtLeast(0)))
                 } else {
-                    pickTopShortcuts(fetched).also { store.saveShortcuts(tvKey, it) }
+                    pickTopShortcuts(fetched)
+                }
+                store.saveShortcuts(tvKey, nextShortcuts)
+
+                val feedback = when {
+                    !manual -> _uiState.value.statusMessage
+                    addedCount > 0 || removedCount > 0 -> "Updated apps (${fetched.size} installed)"
+                    else -> "No new apps found (${fetched.size} installed)"
                 }
                 _uiState.update {
                     it.copy(
                         discoveredApps = fetched,
                         shortcuts = nextShortcuts,
-                        isFetchingApps = false
+                        isFetchingApps = false,
+                        statusMessage = feedback
                     )
                 }
             } else {
-                _uiState.update { it.copy(isFetchingApps = false) }
+                _uiState.update {
+                    it.copy(
+                        isFetchingApps = false,
+                        statusMessage = if (manual) "TV did not return installed apps" else it.statusMessage
+                    )
+                }
             }
         }
     }
 
     private fun pickTopShortcuts(apps: List<AppShortcut>): List<AppShortcut> {
-        val preferred = listOf("YouTube", "Netflix", "Prime Video", "JioHotstar", "SmartTube", "Disney+", "Settings")
+        val preferred = listOf("YouTube", "Netflix", "Prime Video", "JioHotstar", "Disney+", "Settings")
         val ordered = mutableListOf<AppShortcut>()
         preferred.forEach { name ->
             apps.firstOrNull { it.label.equals(name, ignoreCase = true) }?.let { ordered += it }
@@ -615,6 +707,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     fun toggleEraser() = _uiState.update { it.copy(isEraser = !it.isEraser) }
 
     fun toggleLaser(enabled: Boolean) {
+        if (enabled) ensureWebReceiverReadyIfNeeded()
         _uiState.update { it.copy(laserEnabled = enabled) }
         dispatchWs(
             if (enabled) WsMessage.OpenOverlay(OverlayMode.LASER)
@@ -623,6 +716,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun onCanvasDown(nx: Float, ny: Float) {
+        ensureWebReceiverReadyIfNeeded()
         val state = _uiState.value
         if (state.laserEnabled) {
             dispatchWs(WsMessage.LaserMove(nx, ny, visible = true))
@@ -698,6 +792,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     fun castCurrentQueue() {
         ensureMediaServerStarted()
+        ensureWebReceiverReadyIfNeeded()
         val st = _uiState.value.receiverState
         if (st.queue.isEmpty()) return
         val driver = activeDriver
@@ -766,8 +861,15 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     fun mirrorStreamUrl(): String =
         "http://${_uiState.value.localPhoneIp}:${CytvConstants.MEDIA_SERVER_PORT}/mirror/stream.mjpeg"
 
-    fun mirrorAudioUrl(): String =
-        "http://${_uiState.value.localPhoneIp}:${CytvConstants.MEDIA_SERVER_PORT}/mirror/audio.pcm"
+    fun mirrorAudioUrl(): String {
+        val plat = _uiState.value.connectedTv?.platform
+        val path = if (plat == TvPlatform.TIZEN || plat == TvPlatform.WEBOS) {
+            "mirror-audio"
+        } else {
+            "mirror/audio.pcm"
+        }
+        return "http://${_uiState.value.localPhoneIp}:${CytvConstants.MEDIA_SERVER_PORT}/$path"
+    }
 
     fun mirrorBrowserUrl(): String =
         "http://${_uiState.value.localPhoneIp}:${CytvConstants.MEDIA_SERVER_PORT}/mirror"
@@ -778,6 +880,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         ensureMediaServerStarted()
+        ensureWebReceiverReadyIfNeeded()
         val preset = _uiState.value.mirrorPreset
         val wantAudio = _uiState.value.mirrorAudioEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
         MirrorControllerHolder.setPendingProjection(resultCode, data, preset, wantAudio)
@@ -819,10 +922,24 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(statusMessage = "Screen mirroring stopped") }
     }
 
+    private fun ensureWebReceiverReadyIfNeeded() {
+        val tv = _uiState.value.connectedTv ?: return
+        if (tv.platform != TvPlatform.TIZEN && tv.platform != TvPlatform.WEBOS) return
+        ensureMediaServerStarted()
+        if (SharedMediaServerHolder.instance.webClientCount.value == 0 && !webBrowserLaunchedForSession) {
+            webBrowserLaunchedForSession = true
+            val receiverUrl = "http://${_uiState.value.localPhoneIp}:${CytvConstants.MEDIA_SERVER_PORT}/receiver"
+            viewModelScope.launch {
+                activeDriver?.openBrowserUrl(receiverUrl)
+            }
+        }
+    }
+
     private fun dispatchWs(msg: WsMessage) {
         _uiState.update { it.copy(receiverState = reducer.reduce(it.receiverState, msg)) }
         viewModelScope.launch {
             receiverWs.send(msg)
+            SharedMediaServerHolder.instance.broadcastWs(msg)
         }
     }
 

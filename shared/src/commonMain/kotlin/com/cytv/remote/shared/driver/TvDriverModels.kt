@@ -34,12 +34,6 @@ enum class PointerAction {
     SCROLL_DOWN
 }
 
-enum class VoiceTargetMode {
-    ACTIVE_APP,
-    SMARTTUBE_DIRECT,
-    PLATFORM_VOICE
-}
-
 enum class TextInputMode {
     TYPE_ONLY,
     ENTER_SUBMIT,
@@ -103,12 +97,6 @@ object DefaultAppShortcuts {
             vidaaAppId = "youtube",
             tvOsBundleId = "com.google.ios.youtube",
             vegaAppId = "com.amazon.kepler.youtube"
-        ),
-        AppShortcut(
-            id = "smarttube",
-            label = "SmartTube",
-            iconKey = "smart_display",
-            androidPackage = "com.teamsmart.videomanager.tv"
         ),
         AppShortcut(
             id = "netflix",
@@ -197,5 +185,7 @@ interface TvControlDriver {
     suspend fun launchApp(shortcut: AppShortcut): Result<Unit>
     suspend fun fetchInstalledApps(): List<AppShortcut> = emptyList()
     suspend fun fetchMacAddress(): String? = null
+    suspend fun openBrowserUrl(url: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Browser open not supported on $platform"))
     suspend fun castMediaUrl(url: String, title: String, mimeType: String): Result<Unit>
 }

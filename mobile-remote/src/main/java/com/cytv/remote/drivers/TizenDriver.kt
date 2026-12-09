@@ -56,6 +56,8 @@ class TizenDriver(
     private var hostIp = ""
     private var persistedToken: String? = null
     private var pendingAppsRequest: CompletableDeferred<List<AppShortcut>>? = null
+    private var pointerAccumX = 0f
+    private var pointerAccumY = 0f
 
     private val client: OkHttpClient by lazy {
         val trustAll = arrayOf<TrustManager>(object : X509TrustManager {
@@ -157,14 +159,28 @@ class TizenDriver(
     }
 
     override suspend fun sendPointer(dx: Float, dy: Float, action: PointerAction): Result<Unit> {
-        val ws = webSocket ?: return Result.failure(IllegalStateException("Tizen not connected"))
+        if (webSocket == null) return Result.failure(IllegalStateException("Tizen not connected"))
         return when (action) {
             PointerAction.CLICK -> sendKey(RemoteKey.OK, false)
+            PointerAction.RIGHT_CLICK -> sendKey(RemoteKey.BACK, false)
             PointerAction.SCROLL_UP -> sendKey(RemoteKey.UP, false)
             PointerAction.SCROLL_DOWN -> sendKey(RemoteKey.DOWN, false)
-            else -> {
-                val payload = """{"method":"ms.remote.control","params":{"Cmd":"Move","Position":{"x":${dx.toInt()},"y":${dy.toInt()},"Time":"0"},"TypeOfRemote":"ProcessMouseDevice"}}"""
-                if (ws.send(payload)) Result.success(Unit) else Result.failure(IllegalStateException("Tizen move failed"))
+            PointerAction.MOVE -> {
+                pointerAccumX += dx
+                pointerAccumY += dy
+                val threshold = 28f
+                if (kotlin.math.abs(pointerAccumX) >= threshold || kotlin.math.abs(pointerAccumY) >= threshold) {
+                    val key = if (kotlin.math.abs(pointerAccumX) >= kotlin.math.abs(pointerAccumY)) {
+                        if (pointerAccumX > 0) RemoteKey.RIGHT else RemoteKey.LEFT
+                    } else {
+                        if (pointerAccumY > 0) RemoteKey.DOWN else RemoteKey.UP
+                    }
+                    pointerAccumX = 0f
+                    pointerAccumY = 0f
+                    sendKey(key, false)
+                } else {
+                    Result.success(Unit)
+                }
             }
         }
     }
@@ -178,8 +194,29 @@ class TizenDriver(
         return if (ok) Result.success(Unit) else Result.failure(IllegalStateException("Tizen text failed"))
     }
 
-    override suspend fun sendLiveDiff(previousText: String, nextText: String): Result<Unit> =
-        sendText(nextText, TextInputMode.LIVE_DIFF, null)
+    override suspend fun sendLiveDiff(previousText: String, nextText: String): Result<Unit> {
+        val ws = webSocket ?: return Result.failure(IllegalStateException("Tizen not connected"))
+        val minLen = minOf(previousText.length, nextText.length)
+        var common = 0
+        while (common < minLen && previousText[common] == nextText[common]) {
+            common++
+        }
+        val removals = previousText.length - common
+        repeat(removals) {
+            ws.send(PlatformTranslators.buildTizenKeyPayload(RemoteKey.BACK, false))
+        }
+        val added = nextText.substring(common)
+        if (added.isNotEmpty()) {
+            ws.send(PlatformTranslators.buildTizenTextPayload(added))
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun openBrowserUrl(url: String): Result<Unit> {
+        val ws = webSocket ?: return Result.failure(IllegalStateException("Tizen not connected"))
+        val payload = """{"method":"ms.channel.emit","params":{"event":"ed.apps.launch","to":"host","data":{"appId":"org.tizen.browser","action_type":"NATIVE_LAUNCH","metaTag":"$url"}}}"""
+        return if (ws.send(payload)) Result.success(Unit) else Result.failure(IllegalStateException("Tizen browser launch failed"))
+    }
 
     override suspend fun launchApp(shortcut: AppShortcut): Result<Unit> {
         val appId = shortcut.targetFor(platform)

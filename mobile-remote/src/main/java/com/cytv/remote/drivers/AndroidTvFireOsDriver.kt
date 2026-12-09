@@ -242,8 +242,6 @@ class AndroidTvFireOsDriver(
                 when (mode) {
                     TextInputMode.APP_DIRECT_SEARCH -> {
                         val cmd = when {
-                            activePackage?.contains("teamsmart") == true ->
-                                PlatformTranslators.buildSmartTubeSearchCommand(text)
                             activePackage?.contains("youtube") == true ->
                                 PlatformTranslators.buildYouTubeSearchCommand(text)
                             else -> PlatformTranslators.buildGlobalSearchCommand(text)

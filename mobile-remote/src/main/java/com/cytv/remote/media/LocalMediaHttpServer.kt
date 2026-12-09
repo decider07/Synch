@@ -6,19 +6,23 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.ContentResolver
 import android.content.Intent
+import android.content.res.AssetManager
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import com.cytv.remote.shared.http.ByteRangeResult
 import com.cytv.remote.shared.http.HttpRangeParser
 import com.cytv.remote.shared.protocol.CytvConstants
+import com.cytv.remote.shared.protocol.CytvProtocolCodec
 import com.cytv.remote.shared.protocol.MediaKind
+import com.cytv.remote.shared.protocol.WsMessage
 import io.ktor.http.ContentType
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
 import io.ktor.server.application.call
+import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.ApplicationEngine
 import io.ktor.server.engine.embeddedServer
@@ -29,12 +33,21 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.head
 import io.ktor.server.routing.routing
+import io.ktor.server.websocket.DefaultWebSocketServerSession
+import io.ktor.server.websocket.WebSockets
+import io.ktor.server.websocket.webSocket
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.writeFully
+import io.ktor.websocket.Frame
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
@@ -67,9 +80,37 @@ class LocalMediaHttpServer(
         extraBufferCapacity = 32,
         onBufferOverflow = BufferOverflow.DROP_OLDEST
     )
+    private val wsSessions = ConcurrentHashMap.newKeySet<DefaultWebSocketServerSession>()
+    private val _webClientCount = MutableStateFlow(0)
+    val webClientCount: StateFlow<Int> = _webClientCount.asStateFlow()
+    private val lastStateMessages = ConcurrentHashMap<String, WsMessage>()
+    @Volatile
+    var assetManager: AssetManager? = null
     private var engine: ApplicationEngine? = null
 
     val actualPort: Int get() = port
+
+    suspend fun broadcastWs(message: WsMessage) {
+        when (message) {
+            is WsMessage.OpenOverlay,
+            is WsMessage.MediaPlayQueue,
+            is WsMessage.MediaSetTransform,
+            is WsMessage.MirrorStart -> lastStateMessages[message::class.simpleName ?: "state"] = message
+            is WsMessage.MirrorStop -> lastStateMessages.remove("MirrorStart")
+            is WsMessage.CloseOverlay -> lastStateMessages.clear()
+            else -> {}
+        }
+        val text = CytvProtocolCodec.encode(message)
+        val dead = mutableListOf<DefaultWebSocketServerSession>()
+        for (session in wsSessions) {
+            val sent = runCatching { session.send(Frame.Text(text)) }
+            if (sent.isFailure) dead += session
+        }
+        if (dead.isNotEmpty()) {
+            wsSessions.removeAll(dead.toSet())
+            _webClientCount.value = wsSessions.size
+        }
+    }
 
     fun publishMirrorFrame(jpegBytes: ByteArray) {
         latestMirrorFrame.set(jpegBytes)
@@ -139,13 +180,81 @@ class LocalMediaHttpServer(
     fun start(wait: Boolean = false) {
         if (engine != null) return
         engine = embeddedServer(CIO, port = port, host = "0.0.0.0") {
+            install(WebSockets)
             routing {
                 get("/health") {
                     call.respond(HttpStatusCode.OK, "OK")
                 }
 
+                webSocket("/ws") {
+                    wsSessions += this
+                    _webClientCount.value = wsSessions.size
+                    try {
+                        for (msg in lastStateMessages.values) {
+                            runCatching { send(Frame.Text(CytvProtocolCodec.encode(msg))) }
+                        }
+                        for (frame in incoming) {
+                            // Keep connection open; updates are pushed via broadcastWs
+                        }
+                    } finally {
+                        wsSessions -= this
+                        _webClientCount.value = wsSessions.size
+                    }
+                }
+
+                get("/receiver") {
+                    val html = readAssetText("web-receiver/index.html")
+                    if (html != null) {
+                        call.response.header(HttpHeaders.CacheControl, "no-store")
+                        call.respondText(html, ContentType.Text.Html)
+                    } else {
+                        call.respond(HttpStatusCode.NotFound, "Web receiver bundle not found")
+                    }
+                }
+
+                get("/dist/{file...}") {
+                    val rel = call.parameters.getAll("file")?.joinToString("/") ?: ""
+                    val bytes = readAssetBytes("web-receiver/dist/$rel")
+                    if (bytes != null) {
+                        val ct = if (rel.endsWith(".js")) ContentType.Application.JavaScript else ContentType.Text.Plain
+                        call.respondBytes(bytes, ct)
+                    } else {
+                        call.respond(HttpStatusCode.NotFound)
+                    }
+                }
+
+                get("/receiver/dist/{file...}") {
+                    val rel = call.parameters.getAll("file")?.joinToString("/") ?: ""
+                    val bytes = readAssetBytes("web-receiver/dist/$rel")
+                    if (bytes != null) {
+                        val ct = if (rel.endsWith(".js")) ContentType.Application.JavaScript else ContentType.Text.Plain
+                        call.respondBytes(bytes, ct)
+                    } else {
+                        call.respond(HttpStatusCode.NotFound)
+                    }
+                }
+
                 get("/mirror") {
                     call.respondText(MIRROR_HTML, ContentType.Text.Html)
+                }
+
+                get("/mirror-audio") {
+                    call.respond(object : OutgoingContent.WriteChannelContent() {
+                        override val status = HttpStatusCode.OK
+                        override val contentType = ContentType.parse("audio/wav")
+                        override val headers = Headers.build {
+                            append(HttpHeaders.CacheControl, "no-store, no-cache, must-revalidate")
+                            append(HttpHeaders.Pragma, "no-cache")
+                        }
+                        override suspend fun writeTo(channel: ByteWriteChannel) {
+                            channel.writeFully(buildStreamingWavHeader(44100, 2, 16))
+                            channel.flush()
+                            mirrorAudioFlow.collect { chunk ->
+                                channel.writeFully(chunk)
+                                channel.flush()
+                            }
+                        }
+                    })
                 }
 
                 get("/mirror/audio.pcm") {
@@ -289,6 +398,35 @@ class LocalMediaHttpServer(
         channel.flush()
     }
 
+    private fun readAssetText(path: String): String? = runCatching {
+        assetManager?.open(path)?.bufferedReader()?.use { it.readText() }
+    }.getOrNull()
+
+    private fun readAssetBytes(path: String): ByteArray? = runCatching {
+        assetManager?.open(path)?.use { it.readBytes() }
+    }.getOrNull()
+
+    private fun buildStreamingWavHeader(sampleRate: Int, channels: Int, bitsPerSample: Int): ByteArray {
+        val byteRate = sampleRate * channels * (bitsPerSample / 8)
+        val blockAlign = (channels * (bitsPerSample / 8)).toShort()
+        val maxData = 0x7FFFF000
+        return ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".encodeToByteArray())
+            putInt(maxData + 36)
+            put("WAVE".encodeToByteArray())
+            put("fmt ".encodeToByteArray())
+            putInt(16)
+            putShort(1)
+            putShort(channels.toShort())
+            putInt(sampleRate)
+            putInt(byteRate)
+            putShort(blockAlign)
+            putShort(bitsPerSample.toShort())
+            put("data".encodeToByteArray())
+            putInt(maxData)
+        }.array()
+    }
+
     private fun skipFully(stream: InputStream, offset: Long) {
         var remaining = offset
         val scratch = ByteArray(8192)
@@ -368,12 +506,17 @@ class LocalMediaHttpServer(
 
 object SharedMediaServerHolder {
     val instance: LocalMediaHttpServer by lazy { LocalMediaHttpServer(CytvConstants.MEDIA_SERVER_PORT) }
+
+    fun setAssets(assets: AssetManager) {
+        instance.assetManager = assets
+    }
 }
 
 class MediaServerForegroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        SharedMediaServerHolder.setAssets(applicationContext.assets)
         ensureChannel()
         val notification = Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("CYTV Media Casting Active")

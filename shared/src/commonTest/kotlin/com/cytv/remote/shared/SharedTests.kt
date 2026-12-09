@@ -185,16 +185,16 @@ class ProtocolAndStateTests {
 class TranslatorsAndDiscoveryTests {
 
     @Test
-    fun adbShellAndSmartTubeEscaping() {
+    fun adbShellAndGlobalSearchEscaping() {
         val escaped = PlatformTranslators.escapePosixShellArg("bob's \"tv\" & search")
         assertEquals("'bob'\"'\"'s \"tv\" & search'", escaped)
 
         val inputEscaped = PlatformTranslators.escapeAdbInputText("hello world & more")
         assertEquals("hello%sworld%s\\&%smore", inputEscaped)
 
-        val stCmd = PlatformTranslators.buildSmartTubeSearchCommand("lofi beats")
-        assertTrue(stCmd.contains("SplashActivity"))
-        assertTrue(stCmd.contains("search_query=lofi%20beats"))
+        val globalCmd = PlatformTranslators.buildGlobalSearchCommand("lofi beats")
+        assertTrue(globalCmd.contains("android.intent.action.SEARCH"))
+        assertTrue(globalCmd.contains("'lofi beats'"))
     }
 
     @Test

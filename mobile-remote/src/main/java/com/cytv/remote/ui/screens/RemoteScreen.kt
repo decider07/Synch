@@ -25,16 +25,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Gamepad
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowLeft
@@ -46,7 +51,6 @@ import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -73,6 +77,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -82,8 +87,6 @@ import androidx.compose.ui.window.DialogProperties
 import com.cytv.remote.shared.driver.AppShortcut
 import com.cytv.remote.shared.driver.PointerAction
 import com.cytv.remote.shared.driver.RemoteKey
-import com.cytv.remote.shared.driver.TextInputMode
-import com.cytv.remote.shared.driver.VoiceTargetMode
 import com.cytv.remote.shared.protocol.TvPlatform
 import com.cytv.remote.ui.OnPressRemoteButton
 import com.cytv.remote.ui.PhoneUiState
@@ -103,13 +106,14 @@ fun RemoteAndTrackpadScreen(
         onSendPointer = { dx, dy, action -> viewModel.sendPointer(dx, dy, action) },
         onSensitivityChange = viewModel::setTrackpadSensitivity,
         onLiveTypeChange = viewModel::setLiveTypeEnabled,
-        onVoiceModeChange = viewModel::setVoiceMode,
         onTextDraftChange = viewModel::onTextDraftChanged,
+        onClearText = viewModel::clearTextDraft,
         onStartVoice = { viewModel.startVoiceRecognition(onLaunchVoiceFallback) },
-        onSendTextAction = viewModel::sendTextAction,
+        onSendTvVoice = viewModel::sendTvVoiceKey,
+        onSubmitText = viewModel::submitText,
         onLaunchApp = viewModel::launchApp,
         onAddShortcut = viewModel::addOrUpdateShortcut,
-        onRefreshApps = viewModel::refreshInstalledApps
+        onRefreshApps = { viewModel.refreshInstalledApps(manual = true) }
     )
 }
 
@@ -120,10 +124,11 @@ fun RemoteScreenContent(
     onSendPointer: (Float, Float, PointerAction) -> Unit,
     onSensitivityChange: (Float) -> Unit,
     onLiveTypeChange: (Boolean) -> Unit,
-    onVoiceModeChange: (VoiceTargetMode) -> Unit,
     onTextDraftChange: (String) -> Unit,
+    onClearText: () -> Unit,
     onStartVoice: () -> Unit,
-    onSendTextAction: (TextInputMode) -> Unit,
+    onSendTvVoice: () -> Unit,
+    onSubmitText: () -> Unit,
     onLaunchApp: (AppShortcut) -> Unit,
     onAddShortcut: (AppShortcut) -> Unit,
     onRefreshApps: () -> Unit = {}
@@ -436,7 +441,7 @@ fun RemoteScreenContent(
             }
         }
 
-        // Voice & Keyboard Card
+        // Voice & Keyboard Card (Streamlined Active-App Input)
         Surface(
             shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surfaceContainer,
@@ -463,6 +468,22 @@ fun RemoteScreenContent(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        Surface(
+                            onClick = onSendTvVoice,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.GraphicEq,
+                                    contentDescription = "TV Voice Assistant",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                         Text(
                             text = "Live Type",
                             style = MaterialTheme.typography.bodySmall,
@@ -482,41 +503,7 @@ fun RemoteScreenContent(
                     }
                 }
 
-                // 3-way Segmented Pill
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        VoiceTargetSegment(
-                            label = "Active App",
-                            selected = state.voiceMode == VoiceTargetMode.ACTIVE_APP,
-                            onClick = { onVoiceModeChange(VoiceTargetMode.ACTIVE_APP) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        VoiceTargetSegment(
-                            label = "SmartTube",
-                            selected = state.voiceMode == VoiceTargetMode.SMARTTUBE_DIRECT,
-                            onClick = { onVoiceModeChange(VoiceTargetMode.SMARTTUBE_DIRECT) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        VoiceTargetSegment(
-                            label = "TV Voice",
-                            selected = state.voiceMode == VoiceTargetMode.PLATFORM_VOICE,
-                            onClick = { onVoiceModeChange(VoiceTargetMode.PLATFORM_VOICE) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
-                // Input Row + Mic
+                // Single Input Row: [ Type or speak to TV... (X) ] [ Mic ] [ Send ]
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -530,27 +517,50 @@ fun RemoteScreenContent(
                             .weight(1f)
                             .height(42.dp)
                     ) {
-                        Box(
-                            contentAlignment = Alignment.CenterStart,
-                            modifier = Modifier.padding(horizontal = 16.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(start = 16.dp, end = 8.dp)
                         ) {
-                            if (state.textDraft.isEmpty()) {
-                                Text(
-                                    text = "Type or speak to TV...",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Box(
+                                contentAlignment = Alignment.CenterStart,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                if (state.textDraft.isEmpty()) {
+                                    Text(
+                                        text = "Type or speak to TV...",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                BasicTextField(
+                                    value = state.textDraft,
+                                    onValueChange = onTextDraftChange,
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                    keyboardActions = KeyboardActions(onSend = { onSubmitText() }),
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                             }
-                            BasicTextField(
-                                value = state.textDraft,
-                                onValueChange = onTextDraftChange,
-                                singleLine = true,
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                    color = MaterialTheme.colorScheme.onSurface
-                                ),
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                            if (state.textDraft.isNotEmpty()) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Clear text",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .clickable(onClick = onClearText)
+                                        .padding(3.dp)
+                                )
+                            }
                         }
                     }
 
@@ -560,88 +570,43 @@ fun RemoteScreenContent(
                         color = if (state.isListeningVoice) {
                             MaterialTheme.colorScheme.errorContainer
                         } else {
-                            MaterialTheme.colorScheme.primary
+                            MaterialTheme.colorScheme.surfaceContainerHighest
                         },
                         contentColor = if (state.isListeningVoice) {
                             MaterialTheme.colorScheme.onErrorContainer
                         } else {
-                            MaterialTheme.colorScheme.onPrimary
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        border = if (state.isListeningVoice) {
+                            null
+                        } else {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         },
                         modifier = Modifier.size(40.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.Mic,
-                                contentDescription = "Voice input",
+                                contentDescription = "Voice to TV",
                                 modifier = Modifier.size(18.dp)
                             )
                         }
                     }
-                }
 
-                // Footer Action Buttons
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
                     Surface(
-                        onClick = { onSendTextAction(TextInputMode.TYPE_ONLY) },
+                        onClick = onSubmitText,
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp)
+                        color = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(40.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = "Type",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurface
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Send,
+                                contentDescription = "Send / Enter",
+                                modifier = Modifier.size(18.dp)
                             )
                         }
-                    }
-                    Surface(
-                        onClick = { onSendTextAction(TextInputMode.ENTER_SUBMIT) },
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = "Enter",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                    Button(
-                        onClick = { onSendTextAction(TextInputMode.APP_DIRECT_SEARCH) },
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                        modifier = Modifier
-                            .weight(1.4f)
-                            .height(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "App Search",
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            softWrap = false
-                        )
                     }
                 }
             }
@@ -1112,10 +1077,11 @@ fun RemoteScreenPreview() {
             onSendPointer = { _, _, _ -> },
             onSensitivityChange = {},
             onLiveTypeChange = {},
-            onVoiceModeChange = {},
             onTextDraftChange = {},
+            onClearText = {},
             onStartVoice = {},
-            onSendTextAction = {},
+            onSendTvVoice = {},
+            onSubmitText = {},
             onLaunchApp = {},
             onAddShortcut = {}
         )
