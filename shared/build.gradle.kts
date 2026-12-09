@@ -42,7 +42,7 @@ kotlin {
 }
 
 android {
-    namespace = "com.cytv.remote.shared"
+    namespace = "com.synch.remote.shared"
     compileSdk = 35
     defaultConfig {
         minSdk = 24

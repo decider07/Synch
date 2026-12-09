@@ -6,11 +6,11 @@ plugins {
 }
 
 android {
-    namespace = "com.cytv.receiver"
+    namespace = "com.synch.receiver"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.cytv.receiver"
+        applicationId = "com.synch.receiver"
         minSdk = 24
         targetSdk = 35
         versionCode = 1

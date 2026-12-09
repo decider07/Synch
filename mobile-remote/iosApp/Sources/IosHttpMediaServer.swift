@@ -14,7 +14,7 @@ final class IosHttpMediaServer {
     private var items: [String: HostedItem] = [:]
     private var latestMirrorFrame: Data?
     private var mirrorClients: [NWConnection] = []
-    private let queue = DispatchQueue(label: "com.cytv.ios.mediaserver")
+    private let queue = DispatchQueue(label: "com.synch.ios.mediaserver")
 
     func publishMirrorFrame(_ jpegData: Data) {
         queue.async {

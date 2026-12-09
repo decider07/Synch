@@ -6,11 +6,11 @@ plugins {
 }
 
 android {
-    namespace = "com.cytv.remote"
+    namespace = "com.synch.remote"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.cytv.remote"
+        applicationId = "com.synch.remote"
         minSdk = 26
         targetSdk = 35
         versionCode = 2

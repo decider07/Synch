@@ -6,4 +6,4 @@ npm ci && npm run build
 cd ../webos-ipk
 ares-package . -o dist
 ares-install -d "${TV_NAME}" dist/*.ipk
-ares-launch -d "${TV_NAME}" com.cytv.receiver.webos
+ares-launch -d "${TV_NAME}" com.synch.receiver.webos

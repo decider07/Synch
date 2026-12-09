@@ -1,7 +1,7 @@
 {
   "name": "CYTV Receiver",
   "short_name": "CYTV",
-  "app_id": "com.cytv.receiver.vidaa",
+  "app_id": "com.synch.receiver.vidaa",
   "version": "1.0.0",
   "start_url": "index.html",
   "display": "fullscreen",
