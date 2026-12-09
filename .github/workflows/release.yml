@@ -1,0 +1,88 @@
+name: Release Synch
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v2.0.0)'
+        required: true
+        default: 'v2.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run unit tests & build Android APKs
+        run: ./gradlew :mobile-remote:testDebugUnitTest :mobile-remote:assembleDebug :receivers:android-fireos:assembleDebug --console=plain
+
+      - name: Package TV web & Roku receivers
+        run: |
+          chmod +x scripts/package-receivers.sh
+          ./scripts/package-receivers.sh "${{ steps.meta.outputs.tag }}"
+
+      - name: Stage APK release artifacts
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          mkdir -p dist/releases
+          cp mobile-remote/build/outputs/apk/debug/mobile-remote-debug.apk "dist/releases/Synch-${TAG}-mobile.apk"
+          cp receivers/android-fireos/build/outputs/apk/debug/android-fireos-debug.apk "dist/releases/Synch-${TAG}-tv-receiver.apk"
+          ls -lh dist/releases/
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Synch ${{ steps.meta.outputs.tag }}
+          body: |
+            ## Synch ${{ steps.meta.outputs.tag }}
+
+            ### Which File Should I Download?
+
+            | File | Install On | Purpose |
+            | :--- | :--- | :--- |
+            | **`Synch-${{ steps.meta.outputs.tag }}-mobile.apk`** | **Android Phone** (Android 8.0+) | **Main Controller App.** Universal remote, fullscreen trackpad, Canvas/Laser presenter, Media Drop & Screen Mirroring, and Wake-on-LAN. |
+            | **`Synch-${{ steps.meta.outputs.tag }}-tv-receiver.apk`** | **Android TV / Google TV / Fire TV** *(Optional)* | **Android TV Companion.** Enables live Canvas/Laser overlays, ordered Media Drop playback, and `FastInputDaemon`. |
+            | **`Synch-${{ steps.meta.outputs.tag }}-tizen-receiver.wgt`** | **Samsung Tizen TV** *(Optional)* | **Tizen Web Receiver** *(unsigned — sign with your TV's DUID certificate in Tizen Studio)*. |
+            | **`Synch-${{ steps.meta.outputs.tag }}-webos-receiver.ipk`** | **LG webOS TV** *(Optional)* | **webOS Receiver** (`ares-install` for Canvas/Laser & Media Drop). |
+            | **`Synch-${{ steps.meta.outputs.tag }}-roku-receiver.zip`** | **Roku OS** *(Optional)* | **Roku BrightScript Channel** (upload via Roku Developer Installer). |
+
+            > *Note: All TV receivers are optional for basic remote control, and the Tizen `.wgt` is unsigned so you can sign it with your TV's personal DUID certificate.*
+          files: |
+            dist/releases/Synch-${{ steps.meta.outputs.tag }}-mobile.apk
+            dist/releases/Synch-${{ steps.meta.outputs.tag }}-tv-receiver.apk
+            dist/releases/Synch-${{ steps.meta.outputs.tag }}-tizen-receiver.wgt
+            dist/releases/Synch-${{ steps.meta.outputs.tag }}-webos-receiver.ipk
+            dist/releases/Synch-${{ steps.meta.outputs.tag }}-roku-receiver.zip

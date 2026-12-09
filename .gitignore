@@ -30,3 +30,5 @@ receivers/webos-ipk/dist/
 *.ipk
 *.vpkg
 *.zip
+
+dist/

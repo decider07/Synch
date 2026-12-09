@@ -33,9 +33,21 @@
 
 ## Supported TV Platforms & Installation Guide
 
-### 1. Mobile Phone App (`Synch` — Android)
+### 1. Mobile Phone App & TV Receivers (`Synch`)
 
-1. Build or download the APK:
+Download pre-built binaries from [**Releases**](https://github.com/decider07/Synch/releases/latest) *(or build from source)*:
+
+| File | Install On | Purpose |
+| :--- | :--- | :--- |
+| **`Synch-<tag>-mobile.apk`** | **Android Phone** (Android 8.0+) | **Main Controller App.** Universal remote, fullscreen trackpad, Canvas/Laser, Media Drop & Screen Mirroring, and Wake-on-LAN. |
+| **`Synch-<tag>-tv-receiver.apk`** | **Android TV / Google TV / Fire TV** *(Optional)* | Enables live Canvas/Laser overlays, ordered Media Drop playback, and `FastInputDaemon`. |
+| **`Synch-<tag>-tizen-receiver.wgt`** | **Samsung Tizen TV** *(Optional)* | Unsigned Tizen widget for Canvas/Media Drop *(sign with your TV's DUID certificate in Tizen Studio)*. |
+| **`Synch-<tag>-webos-receiver.ipk`** | **LG webOS TV** *(Optional)* | webOS receiver package (`ares-install`) for Canvas/Media Drop. |
+| **`Synch-<tag>-roku-receiver.zip`** | **Roku OS** *(Optional)* | Roku BrightScript channel package for Roku Developer Installer. |
+
+> *All TV receivers are optional for basic remote control. Tizen `.wgt` is unsigned so you can sign it with your own TV DUID certificate.*
+
+1. Build from source (Android Phone):
    ```powershell
    .\gradlew.bat :mobile-remote:assembleDebug
    ```
