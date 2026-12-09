@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Refresh
@@ -31,10 +32,13 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -387,9 +391,12 @@ fun PairingPinDialog(
 @Composable
 fun AddShortcutDialog(
     discoveredApps: List<AppShortcut> = emptyList(),
+    pinnedShortcuts: List<AppShortcut> = emptyList(),
     isFetchingApps: Boolean = false,
     connectedPlatform: TvPlatform = TvPlatform.ANDROID_TV,
     onRefreshApps: () -> Unit = {},
+    onToggleShortcut: (AppShortcut) -> Unit = {},
+    onRemoveShortcut: (String) -> Unit = {},
     onAdd: (AppShortcut) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -399,6 +406,12 @@ fun AddShortcutDialog(
     var searchQuery by remember { mutableStateOf("") }
     var label by remember { mutableStateOf("") }
     var appId by remember { mutableStateOf("") }
+
+    val pinnedIds = remember(pinnedShortcuts) { pinnedShortcuts.map { it.id }.toSet() }
+    val discoveredIds = remember(discoveredApps) { discoveredApps.map { it.id }.toSet() }
+    val customShortcuts = remember(pinnedShortcuts, discoveredIds) {
+        pinnedShortcuts.filterNot { it.id in discoveredIds }
+    }
 
     val colors = MaterialTheme.colorScheme
     val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -428,7 +441,7 @@ fun AddShortcutDialog(
         shape = MaterialTheme.shapes.large,
         title = {
             Text(
-                text = "Add App Shortcut",
+                text = "Manage App Shortcuts",
                 style = MaterialTheme.typography.titleMedium
             )
         },
@@ -538,30 +551,54 @@ fun AddShortcutDialog(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             items(filteredApps, key = { it.id }) { app ->
+                                val isPinned = app.id in pinnedIds
                                 Surface(
-                                    onClick = { onAdd(app) },
+                                    onClick = { onToggleShortcut(app) },
                                     shape = RoundedCornerShape(12.dp),
-                                    color = colors.surfaceContainerLow,
-                                    border = BorderStroke(1.dp, colors.outlineVariant),
+                                    color = if (isPinned) colors.surfaceContainerHighest else colors.surfaceContainerLow,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isPinned) colors.primary.copy(alpha = 0.45f) else colors.outlineVariant
+                                    ),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 12.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(
-                                            text = app.label,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = colors.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = app.targetFor(connectedPlatform) ?: app.id,
-                                            style = MonolithMonoStyle,
-                                            color = colors.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = 8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = app.label,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = colors.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = app.targetFor(connectedPlatform) ?: app.id,
+                                                style = MonolithMonoStyle,
+                                                color = colors.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Switch(
+                                            checked = isPinned,
+                                            onCheckedChange = { onToggleShortcut(app) },
+                                            colors = SwitchDefaults.colors(
+                                                checkedThumbColor = colors.onPrimary,
+                                                checkedTrackColor = colors.primary,
+                                                uncheckedThumbColor = colors.onSurfaceVariant,
+                                                uncheckedTrackColor = colors.surfaceContainer
+                                            )
                                         )
                                     }
                                 }
@@ -601,6 +638,55 @@ fun AddShortcutDialog(
                             textStyle = MonolithMonoStyle.copy(fontSize = 13.sp),
                             modifier = Modifier.fillMaxWidth()
                         )
+                        if (customShortcuts.isNotEmpty()) {
+                            Text(
+                                text = "Pinned Shortcuts",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                            customShortcuts.forEach { sc ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = colors.surfaceContainerLow,
+                                    border = BorderStroke(1.dp, colors.outlineVariant),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = sc.label,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = colors.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = sc.targetFor(connectedPlatform) ?: sc.id,
+                                                style = MonolithMonoStyle,
+                                                color = colors.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        IconButton(onClick = { onRemoveShortcut(sc.id) }) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Remove ${sc.label}",
+                                                tint = colors.error,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -28,6 +28,7 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Process
 import android.util.DisplayMetrics
+import android.util.Log
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -241,6 +242,7 @@ class ScreenMirrorForegroundService : Service() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
         val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
+        Log.d(AUDIO_LOG_TAG, "startAudioCapture: RECORD_AUDIO granted=$granted, sampleRate=$AUDIO_SAMPLE_RATE_HZ")
         if (!granted) return false
 
         return runCatching {
@@ -268,6 +270,7 @@ class ScreenMirrorForegroundService : Service() {
                 .setAudioPlaybackCaptureConfig(captureConfig)
                 .build()
 
+            Log.d(AUDIO_LOG_TAG, "AudioRecord state=${record.state} (expected=${AudioRecord.STATE_INITIALIZED}), minBuf=$minBuf")
             if (record.state != AudioRecord.STATE_INITIALIZED) {
                 record.release()
                 return false
@@ -280,11 +283,35 @@ class ScreenMirrorForegroundService : Service() {
             audioThread = Thread {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
                 val chunkBuf = ByteArray(4096)
+                var totalRead = 0L
+                var peakSample = 0
+                var nonZeroSamples = 0L
+                var lastDiagMs = System.currentTimeMillis()
                 while (audioRunning.get()) {
                     val read = record.read(chunkBuf, 0, chunkBuf.size)
-                    if (read > 0) {
-                        SharedMediaServerHolder.instance.publishMirrorAudioChunk(chunkBuf.copyOf(read))
+                    val alignedRead = read - (read % 4)
+                    if (alignedRead > 0) {
+                        totalRead += alignedRead
+                        var i = 0
+                        while (i + 1 < alignedRead) {
+                            val sample = ((chunkBuf[i + 1].toInt() shl 8) or (chunkBuf[i].toInt() and 0xFF)).toShort().toInt()
+                            val absSample = kotlin.math.abs(sample)
+                            if (absSample > 0) nonZeroSamples++
+                            if (absSample > peakSample) peakSample = absSample
+                            i += 2
+                        }
+                        SharedMediaServerHolder.instance.publishMirrorAudioChunk(chunkBuf.copyOf(alignedRead))
+                        val now = System.currentTimeMillis()
+                        if (now - lastDiagMs >= 2000L) {
+                            Log.d(
+                                AUDIO_LOG_TAG,
+                                "Phone capture: recordState=${record.recordingState}, bytesRead=$totalRead, nonZeroSamples=$nonZeroSamples, peak=$peakSample"
+                            )
+                            lastDiagMs = now
+                            peakSample = 0
+                        }
                     } else if (read < 0) {
+                        Log.w(AUDIO_LOG_TAG, "AudioRecord.read returned error=$read")
                         break
                     }
                 }
@@ -293,6 +320,8 @@ class ScreenMirrorForegroundService : Service() {
                 start()
             }
             true
+        }.onFailure { err ->
+            Log.e(AUDIO_LOG_TAG, "startAudioCapture failed: ${err.message}", err)
         }.getOrDefault(false)
     }
 
@@ -357,7 +386,8 @@ class ScreenMirrorForegroundService : Service() {
     }
 
     companion object {
-        const val AUDIO_SAMPLE_RATE_HZ = 44100
+        const val AUDIO_LOG_TAG = "SynchMirrorAudio"
+        const val AUDIO_SAMPLE_RATE_HZ = 48000
         const val AUDIO_CHANNELS = 2
         const val ACTION_START = "com.synch.remote.MIRROR_START"
         const val ACTION_STOP = "com.synch.remote.MIRROR_STOP"

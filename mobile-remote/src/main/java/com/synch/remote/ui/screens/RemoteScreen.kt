@@ -113,6 +113,8 @@ fun RemoteAndTrackpadScreen(
         onSubmitText = viewModel::submitText,
         onLaunchApp = viewModel::launchApp,
         onAddShortcut = viewModel::addOrUpdateShortcut,
+        onToggleShortcut = viewModel::toggleShortcut,
+        onRemoveShortcut = viewModel::removeShortcut,
         onRefreshApps = { viewModel.refreshInstalledApps(manual = true) }
     )
 }
@@ -131,6 +133,8 @@ fun RemoteScreenContent(
     onSubmitText: () -> Unit,
     onLaunchApp: (AppShortcut) -> Unit,
     onAddShortcut: (AppShortcut) -> Unit,
+    onToggleShortcut: (AppShortcut) -> Unit = {},
+    onRemoveShortcut: (String) -> Unit = {},
     onRefreshApps: () -> Unit = {}
 ) {
     var trackpadMode by remember { mutableStateOf(false) }
@@ -868,9 +872,12 @@ fun RemoteScreenContent(
     if (showAddShortcut) {
         AddShortcutDialog(
             discoveredApps = state.discoveredApps,
+            pinnedShortcuts = state.shortcuts,
             isFetchingApps = state.isFetchingApps,
             connectedPlatform = state.connectedTv?.platform ?: TvPlatform.ANDROID_TV,
             onRefreshApps = onRefreshApps,
+            onToggleShortcut = onToggleShortcut,
+            onRemoveShortcut = onRemoveShortcut,
             onDismiss = { showAddShortcut = false },
             onAdd = {
                 onAddShortcut(it)

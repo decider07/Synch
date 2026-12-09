@@ -1,11 +1,15 @@
 package com.synch.remote.ui
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -111,6 +115,19 @@ fun SynchRemoteApp(viewModel: RemoteViewModel) {
             viewModel.onScreenCaptureResult(result.resultCode, result.data)
         }
 
+        val launchMediaProjection = {
+            val mpm = context.getSystemService(MediaProjectionManager::class.java)
+            if (mpm != null) {
+                projectionLauncher.launch(mpm.createScreenCaptureIntent())
+            }
+        }
+
+        val audioPermissionLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission()
+        ) { _ ->
+            launchMediaProjection()
+        }
+
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = MaterialTheme.colorScheme.background,
@@ -157,9 +174,16 @@ fun SynchRemoteApp(viewModel: RemoteViewModel) {
                             mediaPickerLauncher.launch(arrayOf("video/*", "image/*", "audio/*"))
                         },
                         onRequestScreenMirror = {
-                            val mpm = context.getSystemService(MediaProjectionManager::class.java)
-                            if (mpm != null) {
-                                projectionLauncher.launch(mpm.createScreenCaptureIntent())
+                            val needsAudioPerm = state.mirrorAudioEnabled &&
+                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                                ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO
+                                ) != PackageManager.PERMISSION_GRANTED
+                            if (needsAudioPerm) {
+                                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            } else {
+                                launchMediaProjection()
                             }
                         }
                     )

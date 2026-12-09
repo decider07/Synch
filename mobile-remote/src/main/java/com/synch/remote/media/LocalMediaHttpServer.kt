@@ -10,6 +10,7 @@ import android.content.res.AssetManager
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import com.synch.remote.shared.http.ByteRangeResult
 import com.synch.remote.shared.http.HttpRangeParser
 import com.synch.remote.shared.protocol.CytvConstants
@@ -77,7 +78,7 @@ class LocalMediaHttpServer(
     )
     private val mirrorAudioFlow = MutableSharedFlow<ByteArray>(
         replay = 0,
-        extraBufferCapacity = 32,
+        extraBufferCapacity = 128,
         onBufferOverflow = BufferOverflow.DROP_OLDEST
     )
     private val wsSessions = ConcurrentHashMap.newKeySet<DefaultWebSocketServerSession>()
@@ -247,11 +248,21 @@ class LocalMediaHttpServer(
                             append(HttpHeaders.Pragma, "no-cache")
                         }
                         override suspend fun writeTo(channel: ByteWriteChannel) {
-                            channel.writeFully(buildStreamingWavHeader(44100, 2, 16))
+                            val sr = ScreenMirrorForegroundService.AUDIO_SAMPLE_RATE_HZ
+                            val ch = ScreenMirrorForegroundService.AUDIO_CHANNELS
+                            channel.writeFully(buildStreamingWavHeader(sr, ch, 16))
                             channel.flush()
+                            var bytesSent = 0L
+                            var lastLogMs = System.currentTimeMillis()
                             mirrorAudioFlow.collect { chunk ->
                                 channel.writeFully(chunk)
                                 channel.flush()
+                                bytesSent += chunk.size
+                                val now = System.currentTimeMillis()
+                                if (now - lastLogMs >= 2000L) {
+                                    Log.d(ScreenMirrorForegroundService.AUDIO_LOG_TAG, "HTTP /mirror-audio bytesSent=$bytesSent")
+                                    lastLogMs = now
+                                }
                             }
                         }
                     })
@@ -263,14 +274,23 @@ class LocalMediaHttpServer(
                         override val contentType = ContentType.Application.OctetStream
                         override val headers = Headers.build {
                             append(HttpHeaders.CacheControl, "no-store, no-cache, must-revalidate")
-                            append("X-Audio-Sample-Rate", "44100")
-                            append("X-Audio-Channels", "2")
+                            append(HttpHeaders.AccessControlAllowOrigin, "*")
+                            append("X-Audio-Sample-Rate", ScreenMirrorForegroundService.AUDIO_SAMPLE_RATE_HZ.toString())
+                            append("X-Audio-Channels", ScreenMirrorForegroundService.AUDIO_CHANNELS.toString())
                             append("X-Audio-Format", "pcm_s16le")
                         }
                         override suspend fun writeTo(channel: ByteWriteChannel) {
+                            var bytesSent = 0L
+                            var lastLogMs = System.currentTimeMillis()
                             mirrorAudioFlow.collect { chunk ->
                                 channel.writeFully(chunk)
                                 channel.flush()
+                                bytesSent += chunk.size
+                                val now = System.currentTimeMillis()
+                                if (now - lastLogMs >= 2000L) {
+                                    Log.d(ScreenMirrorForegroundService.AUDIO_LOG_TAG, "HTTP /mirror/audio.pcm bytesSent=$bytesSent")
+                                    lastLogMs = now
+                                }
                             }
                         }
                     })
@@ -469,7 +489,7 @@ class LocalMediaHttpServer(
               <script>
                 async function startAudio() {
                   document.getElementById('audioBtn').style.display = 'none';
-                  const ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 44100 });
+                  const ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: ${ScreenMirrorForegroundService.AUDIO_SAMPLE_RATE_HZ} });
                   const resp = await fetch('/mirror/audio.pcm');
                   const reader = resp.body.getReader();
                   let nextTime = ctx.currentTime + 0.08;
@@ -484,7 +504,7 @@ class LocalMediaHttpServer(
                     if (usable === 0) continue;
                     const view = new DataView(merged.buffer, merged.byteOffset, usable);
                     const frames = usable / 4;
-                    const ab = ctx.createBuffer(2, frames, 44100);
+                    const ab = ctx.createBuffer(2, frames, ${ScreenMirrorForegroundService.AUDIO_SAMPLE_RATE_HZ});
                     const l = ab.getChannelData(0), r = ab.getChannelData(1);
                     for (let i = 0; i < frames; i++) {
                       l[i] = view.getInt16(i * 4, true) / 32768.0;

@@ -106,6 +106,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private val reducer = OverlayQueueTransformReducer()
 
     private var activeDriver: TvControlDriver? = null
+    private var connectJob: Job? = null
     private var heartbeatJob: Job? = null
     private var wakeJob: Job? = null
     private var liveTypeJob: Job? = null
@@ -143,9 +144,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         SharedMediaServerHolder.setAssets(application.assets)
         refreshLocalIp()
         initialPinnedTv?.let { cachedTv ->
-            viewModelScope.launch {
-                connectToTv(cachedTv)
-            }
+            connectToTv(cachedTv, silent = true)
         }
         viewModelScope.launch {
             receiverWs.connected.collect { ok ->
@@ -214,8 +213,21 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun connectToTv(tv: DiscoveredTv, pairingSecret: String? = null, manualMac: String? = null) {
-        viewModelScope.launch {
+    fun reconnectIfNeeded() {
+        val tv = _uiState.value.connectedTv ?: initialPinnedTv ?: return
+        if (connectJob?.isActive == true || wakeJob?.isActive == true) return
+        if (activeDriver?.connectionState?.value == DriverConnectionState.CONNECTED) return
+        connectToTv(tv, silent = true)
+    }
+
+    fun connectToTv(
+        tv: DiscoveredTv,
+        pairingSecret: String? = null,
+        manualMac: String? = null,
+        silent: Boolean = false
+    ) {
+        connectJob?.cancel()
+        connectJob = viewModelScope.launch {
             wakeJob?.cancel()
             heartbeatJob?.cancel()
             webBrowserLaunchedForSession = false
@@ -285,12 +297,17 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 it.copy(
                     driverState = driver.connectionState.value,
                     receiverConnected = wsRes.isSuccess || SharedMediaServerHolder.instance.webClientCount.value > 0,
-                    pendingPinChallenge = if (needsPin) PendingPinChallenge(tvWithMac, manualMac) else null,
+                    pendingPinChallenge = if (needsPin && !silent) PendingPinChallenge(tvWithMac, manualMac) else null,
                     statusMessage = when {
                         driverRes.isSuccess && wsRes.isSuccess -> "Connected (Control + Receiver :8765)"
                         driverRes.isSuccess -> "Connected (${tvWithMac.platform.name} native control)"
                         wsRes.isSuccess -> "Receiver :8765 connected (native control offline)"
                         needsPin -> "Enter pairing PIN shown on ${tvWithMac.name}"
+                        silent -> if (!tvWithMac.macAddress.isNullOrBlank()) {
+                            "${tvWithMac.name} offline (tap Power to wake)"
+                        } else {
+                            "${tvWithMac.name} offline"
+                        }
                         else -> "Connection failed: ${driverRes.exceptionOrNull()?.message ?: "unreachable"}"
                     }
                 )
@@ -332,7 +349,18 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 if (activeDriver?.connectionState?.value != DriverConnectionState.CONNECTED) {
                     val secret = store.getPairingSecret(tv.ip)
                     activeDriver?.connect(tv.ip, secret)?.onSuccess {
-                        _uiState.update { it.copy(driverState = DriverConnectionState.CONNECTED) }
+                        _uiState.update {
+                            val wsUp = receiverWs.connected.value || SharedMediaServerHolder.instance.webClientCount.value > 0
+                            it.copy(
+                                driverState = DriverConnectionState.CONNECTED,
+                                receiverConnected = wsUp,
+                                statusMessage = if (wsUp) {
+                                    "Connected (Control + Receiver :8765)"
+                                } else {
+                                    "Connected (${tv.platform.name} native control)"
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -662,14 +690,12 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 store.saveDiscoveredApps(tvKey, fetched)
 
                 val nextShortcuts = if (store.hasCustomShortcuts(tvKey)) {
-                    // Preserve user-pinned order, prune uninstalled discovered apps, keep custom manual IDs
-                    val kept = _uiState.value.shortcuts.filter { sc ->
+                    // Preserve user-pinned order & explicit deletions; prune uninstalled discovered apps, keep custom manual IDs
+                    _uiState.value.shortcuts.filter { sc ->
                         sc.id in fetchedIds || !sc.id.startsWith("${tv.platform.name.lowercase()}_") &&
                             !sc.id.startsWith("android_") && !sc.id.startsWith("tizen_") &&
                             !sc.id.startsWith("webos_") && !sc.id.startsWith("roku_")
                     }
-                    val missing = fetched.filter { f -> kept.none { it.id == f.id } }
-                    (kept + missing.take((6 - kept.size).coerceAtLeast(0)))
                 } else {
                     pickTopShortcuts(fetched)
                 }
@@ -716,6 +742,15 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         val updated = (_uiState.value.shortcuts.filterNot { it.id == shortcut.id } + shortcut)
         store.saveShortcuts(tvKey, updated)
         _uiState.update { it.copy(shortcuts = updated) }
+    }
+
+    fun toggleShortcut(shortcut: AppShortcut) {
+        val current = _uiState.value.shortcuts
+        if (current.any { it.id == shortcut.id }) {
+            removeShortcut(shortcut.id)
+        } else {
+            addOrUpdateShortcut(shortcut)
+        }
     }
 
     fun removeShortcut(id: String) {
@@ -886,15 +921,8 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     fun mirrorStreamUrl(): String =
         "http://${_uiState.value.localPhoneIp}:${CytvConstants.MEDIA_SERVER_PORT}/mirror/stream.mjpeg"
 
-    fun mirrorAudioUrl(): String {
-        val plat = _uiState.value.connectedTv?.platform
-        val path = if (plat == TvPlatform.TIZEN || plat == TvPlatform.WEBOS) {
-            "mirror-audio"
-        } else {
-            "mirror/audio.pcm"
-        }
-        return "http://${_uiState.value.localPhoneIp}:${CytvConstants.MEDIA_SERVER_PORT}/$path"
-    }
+    fun mirrorAudioUrl(): String =
+        "http://${_uiState.value.localPhoneIp}:${CytvConstants.MEDIA_SERVER_PORT}/mirror/audio.pcm"
 
     fun mirrorBrowserUrl(): String =
         "http://${_uiState.value.localPhoneIp}:${CytvConstants.MEDIA_SERVER_PORT}/mirror"

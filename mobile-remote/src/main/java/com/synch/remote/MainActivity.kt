@@ -23,4 +23,9 @@ class MainActivity : ComponentActivity() {
             SynchRemoteApp(viewModel = viewModel)
         }
     }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.reconnectIfNeeded()
+    }
 }

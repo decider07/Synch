@@ -9,6 +9,7 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.util.Base64
+import android.util.Log
 import com.synch.remote.shared.driver.AppShortcut
 import com.synch.remote.shared.driver.DriverCapabilities
 import com.synch.remote.shared.driver.DriverConnectionState
@@ -27,15 +28,21 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.math.BigInteger
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.KeyFactory
+import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.PrivateKey
-import java.security.Signature
 import java.security.cert.X509Certificate
+import java.security.interfaces.RSAPublicKey
+import java.security.spec.PKCS8EncodedKeySpec
+import java.security.spec.X509EncodedKeySpec
 import java.util.concurrent.Executors
+import javax.crypto.Cipher
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManager
@@ -88,6 +95,7 @@ class AndroidTvFireOsDriver(
 
         // 2. Try Dual-Stream ADB over TCP (port 5555)
         val adbResult = runCatching { connectAdbDualStream(host) }
+            .onFailure { Log.w("SynchAdb", "ADB connect failed for $host: ${it.message}", it) }
         if (adbResult.isSuccess) {
             _state.value = DriverConnectionState.CONNECTED
             return@withContext Result.success(Unit)
@@ -146,16 +154,37 @@ class AndroidTvFireOsDriver(
     }
 
     private fun connectAdbDualStream(host: String) {
-        val session = AdbTcpSession(host, CytvConstants.ANDROID_ADB_PORT)
+        val keyPair = AdbKeyStore.getOrCreateKeyPair(context)
+        val session = AdbTcpSession(host, CytvConstants.ANDROID_ADB_PORT, keyPair)
         session.connectAndAuth()
         adbConnection = session
 
-        // Stream 2: start persistent FastInputDaemon via app_process on the TV if receiver APK is installed
+        // Stream 2: only start FastInputDaemon if Synch/CYTV Receiver APK is actually installed on the TV
         runCatching {
-            val daemonCmd = "shell:CLASSPATH=$(pm path com.synch.receiver | sed 's/package://') " +
-                "app_process /system/bin com.synch.receiver.daemon.FastInputDaemon"
-            val stream = session.openStream(daemonCmd)
-            fastDaemonWriter = DataOutputStream(stream.output)
+            val synchPath = session.execShell("pm path com.synch.receiver 2>/dev/null")
+                .lineSequence()
+                .firstOrNull { it.startsWith("package:") }
+                ?.removePrefix("package:")
+                ?.trim()
+            val legacyPath = if (synchPath.isNullOrBlank()) {
+                session.execShell("pm path com.cytv.receiver 2>/dev/null")
+                    .lineSequence()
+                    .firstOrNull { it.startsWith("package:") }
+                    ?.removePrefix("package:")
+                    ?.trim()
+            } else null
+
+            val (apkPath, daemonClass) = when {
+                !synchPath.isNullOrBlank() -> synchPath to "com.synch.receiver.daemon.FastInputDaemon"
+                !legacyPath.isNullOrBlank() -> legacyPath to "com.cytv.receiver.daemon.FastInputDaemon"
+                else -> null to null
+            }
+
+            if (apkPath != null && daemonClass != null) {
+                val daemonCmd = "shell:CLASSPATH=$apkPath app_process /system/bin $daemonClass"
+                val stream = session.openStream(daemonCmd)
+                fastDaemonWriter = DataOutputStream(stream.output)
+            }
         }
     }
 
@@ -446,64 +475,124 @@ class AndroidTvFireOsDriver(
 }
 
 /**
+ * Persists a single 2048-bit RSA keypair in app-private SharedPreferences so Fire TV / Android TV
+ * recognizes this phone across reconnects and app restarts without re-prompting for ADB permission.
+ */
+private object AdbKeyStore {
+    private const val PREFS_NAME = "synch_adb_keys"
+    private const val KEY_PRIV = "adb_priv_pkcs8"
+    private const val KEY_PUB = "adb_pub_x509"
+
+    @Volatile
+    private var cached: KeyPair? = null
+
+    fun getOrCreateKeyPair(context: Context?): KeyPair {
+        cached?.let { return it }
+        synchronized(this) {
+            cached?.let { return it }
+            if (context != null) {
+                val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val privB64 = prefs.getString(KEY_PRIV, null)
+                val pubB64 = prefs.getString(KEY_PUB, null)
+                if (!privB64.isNullOrBlank() && !pubB64.isNullOrBlank()) {
+                    val loaded = runCatching {
+                        val kf = KeyFactory.getInstance("RSA")
+                        val priv = kf.generatePrivate(PKCS8EncodedKeySpec(Base64.decode(privB64, Base64.NO_WRAP)))
+                        val pub = kf.generatePublic(X509EncodedKeySpec(Base64.decode(pubB64, Base64.NO_WRAP)))
+                        KeyPair(pub, priv)
+                    }.getOrNull()
+                    if (loaded != null) {
+                        cached = loaded
+                        return loaded
+                    }
+                }
+                val generated = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+                prefs.edit()
+                    .putString(KEY_PRIV, Base64.encodeToString(generated.private.encoded, Base64.NO_WRAP))
+                    .putString(KEY_PUB, Base64.encodeToString(generated.public.encoded, Base64.NO_WRAP))
+                    .apply()
+                cached = generated
+                return generated
+            }
+            return KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair().also {
+                cached = it
+            }
+        }
+    }
+}
+
+/**
  * Lightweight ADB-over-TCP client implementing CNXN / AUTH (TOKEN -> SIGNATURE -> RSAPUBLICKEY) / OPEN / WRTE / OKAY.
  */
-class AdbTcpSession(private val host: String, private val port: Int = 5555) {
+class AdbTcpSession(
+    private val host: String,
+    private val port: Int = 5555,
+    private val keyPair: KeyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+) {
     private var socket: Socket? = null
     private var input: DataInputStream? = null
     private var output: DataOutputStream? = null
     private var nextLocalId = 1
-
-    private val keyPair by lazy {
-        KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
-    }
 
     data class AdbStream(val localId: Int, val remoteId: Int, val output: java.io.OutputStream)
 
     fun connectAndAuth() {
         val sock = Socket()
         sock.connect(InetSocketAddress(host, port), 2500)
-        sock.soTimeout = 5000
+        sock.soTimeout = 30_000 // Allow time for TV "Allow USB debugging?" dialog if first time
         socket = sock
         input = DataInputStream(sock.getInputStream())
         output = DataOutputStream(sock.getOutputStream())
 
-        sendPacket(CMD_CNXN, 0x01000001, 256 * 1024, "host::cytv-remote\u0000".encodeToByteArray())
+        sendPacket(CMD_CNXN, 0x01000001, 256 * 1024, "host::synch-remote\u0000".encodeToByteArray())
         var msg = readPacket()
         if (msg.command == CMD_AUTH && msg.arg0 == 1) {
+            Log.d("SynchAdb", "Received AUTH_TOKEN (${msg.payload.size}B), sending signature")
             val signed = signToken(keyPair.private, msg.payload)
             sendPacket(CMD_AUTH, 2, 0, signed)
             msg = readPacket()
             if (msg.command == CMD_AUTH) {
-                val pub = Base64.encodeToString(keyPair.public.encoded, Base64.NO_WRAP) + " cytv@remote\u0000"
+                Log.d("SynchAdb", "Signature not yet trusted, sending 524B ADB RSAPublicKey")
+                val adbPubBytes = encodeAdbPublicKey(keyPair.public as RSAPublicKey)
+                val pub = Base64.encodeToString(adbPubBytes, Base64.NO_WRAP) + " synch@remote\u0000"
                 sendPacket(CMD_AUTH, 3, 0, pub.encodeToByteArray())
                 msg = readPacket()
             }
         }
         check(msg.command == CMD_CNXN) { "ADB handshake failed: cmd=0x${msg.command.toString(16)}" }
+        sock.soTimeout = 5_000
+        Log.d("SynchAdb", "ADB connected to $host:$port")
     }
 
+    @Synchronized
     fun openStream(destination: String): AdbStream {
         val localId = nextLocalId++
         sendPacket(CMD_OPEN, localId, 0, (destination + "\u0000").encodeToByteArray())
-        val resp = readPacket()
-        check(resp.command == CMD_OKAY) { "ADB OPEN failed for $destination" }
-        val remoteId = resp.arg0
-        val pipeOut = object : java.io.OutputStream() {
-            override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
-            override fun write(b: ByteArray, off: Int, len: Int) {
-                sendPacket(CMD_WRTE, localId, remoteId, b.copyOfRange(off, off + len))
+        while (true) {
+            val resp = readPacket()
+            if (resp.arg1 == localId && resp.command == CMD_OKAY) {
+                val remoteId = resp.arg0
+                val pipeOut = object : java.io.OutputStream() {
+                    override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
+                    override fun write(b: ByteArray, off: Int, len: Int) {
+                        sendPacket(CMD_WRTE, localId, remoteId, b.copyOfRange(off, off + len))
+                    }
+                }
+                return AdbStream(localId, remoteId, pipeOut)
+            } else if (resp.arg1 == localId && resp.command == CMD_CLSE) {
+                error("ADB OPEN closed for $destination")
             }
         }
-        return AdbStream(localId, remoteId, pipeOut)
     }
 
+    @Synchronized
     fun execShell(command: String): String {
         val localId = nextLocalId++
         sendPacket(CMD_OPEN, localId, 0, "shell:$command\u0000".encodeToByteArray())
         val sb = StringBuilder()
         while (true) {
             val pkt = readPacket()
+            if (pkt.arg1 != localId) continue
             when (pkt.command) {
                 CMD_WRTE -> {
                     sb.append(pkt.payload.decodeToString())
@@ -524,6 +613,7 @@ class AdbTcpSession(private val host: String, private val port: Int = 5555) {
 
     private data class AdbPacket(val command: Int, val arg0: Int, val arg1: Int, val payload: ByteArray)
 
+    @Synchronized
     private fun sendPacket(command: Int, arg0: Int, arg1: Int, payload: ByteArray) {
         val checksum = payload.sumOf { it.toInt() and 0xFF }
         val header = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
@@ -554,14 +644,57 @@ class AdbTcpSession(private val host: String, private val port: Int = 5555) {
         return AdbPacket(cmd, arg0, arg1, payload)
     }
 
-    private fun signToken(privateKey: PrivateKey, token: ByteArray): ByteArray =
-        Signature.getInstance("SHA1withRSA").run {
-            initSign(privateKey)
-            update(token)
-            sign()
+    private fun signToken(privateKey: PrivateKey, token: ByteArray): ByteArray {
+        // adbd passes the 20-byte token as a pre-computed SHA-1 digest to RSA_verify(NID_sha1, ...).
+        // Using SHA1withRSA would hash it a second time, so we prepend the SHA-1 DigestInfo ASN.1 prefix
+        // and apply RSA PKCS#1 v1.5 private encryption directly.
+        val digestInfo = ByteArray(SHA1_DIGEST_INFO_PREFIX.size + token.size)
+        System.arraycopy(SHA1_DIGEST_INFO_PREFIX, 0, digestInfo, 0, SHA1_DIGEST_INFO_PREFIX.size)
+        System.arraycopy(token, 0, digestInfo, SHA1_DIGEST_INFO_PREFIX.size, token.size)
+        return Cipher.getInstance("RSA/ECB/PKCS1Padding").run {
+            init(Cipher.ENCRYPT_MODE, privateKey)
+            doFinal(digestInfo)
         }
+    }
 
     companion object {
+        private val SHA1_DIGEST_INFO_PREFIX = byteArrayOf(
+            0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e,
+            0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14
+        )
+
+        /**
+         * Encodes a 2048-bit [RSAPublicKey] into Android's 524-byte `RSAPublicKey` struct expected by `adbd`
+         * (`len=64`, `n0inv`, `n[64]` LE, `rr[64]` LE, `exponent`).
+         */
+        fun encodeAdbPublicKey(publicKey: RSAPublicKey): ByteArray {
+            val words = 64 // 2048 / 32
+            val n = publicKey.modulus
+            val r32 = BigInteger.ONE.shiftLeft(32)
+            val n0inv = r32.subtract(n.modInverse(r32)).toInt()
+            val rr = BigInteger.ONE.shiftLeft(4096).mod(n)
+            val mask32 = BigInteger.valueOf(0xFFFFFFFFL)
+
+            val buf = ByteBuffer.allocate(524).order(ByteOrder.LITTLE_ENDIAN)
+            buf.putInt(words)
+            buf.putInt(n0inv)
+
+            var remN = n
+            for (i in 0 until words) {
+                buf.putInt(remN.and(mask32).toInt())
+                remN = remN.shiftRight(32)
+            }
+
+            var remRR = rr
+            for (i in 0 until words) {
+                buf.putInt(remRR.and(mask32).toInt())
+                remRR = remRR.shiftRight(32)
+            }
+
+            buf.putInt(publicKey.publicExponent.toInt())
+            return buf.array()
+        }
+
         private const val CMD_CNXN = 0x4E584E43
         private const val CMD_AUTH = 0x48545541
         private const val CMD_OPEN = 0x4E45504F

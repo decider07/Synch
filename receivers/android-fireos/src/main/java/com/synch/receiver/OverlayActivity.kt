@@ -7,6 +7,7 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -349,7 +350,7 @@ private fun ReceiverMirrorOverlay(state: ReceiverUiState) {
                 sampleRate,
                 channelOut,
                 AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(8192)
+            ).coerceAtLeast(32768)
 
             while (isActive) {
                 var conn: HttpURLConnection? = null
@@ -377,16 +378,56 @@ private fun ReceiverMirrorOverlay(state: ReceiverUiState) {
                         .setBufferSizeInBytes(minBuf * 2)
                         .setTransferMode(AudioTrack.MODE_STREAM)
                         .build()
-                    track.play()
 
-                    val input = BufferedInputStream(conn.inputStream, 16 * 1024)
-                    val buf = ByteArray(4096)
+                    val input = BufferedInputStream(conn.inputStream, 32 * 1024)
+                    val buf = ByteArray(8192)
+                    val frameRemainder = ByteArray(4)
+                    var remainderLen = 0
+                    var bytesReceived = 0L
+                    var bytesWritten = 0L
+                    var started = false
+                    var lastDiagMs = System.currentTimeMillis()
                     while (isActive) {
-                        val read = input.read(buf)
+                        val read = input.read(buf, remainderLen, buf.size - remainderLen)
                         if (read <= 0) break
-                        track.write(buf, 0, read)
+                        if (remainderLen > 0) {
+                            System.arraycopy(frameRemainder, 0, buf, 0, remainderLen)
+                        }
+                        val total = remainderLen + read
+                        val aligned = total - (total % 4)
+                        remainderLen = total - aligned
+                        if (remainderLen > 0) {
+                            System.arraycopy(buf, aligned, frameRemainder, 0, remainderLen)
+                        }
+                        bytesReceived += read
+                        if (aligned == 0) continue
+
+                        var offset = 0
+                        while (offset < aligned && isActive) {
+                            val written = track.write(buf, offset, aligned - offset, AudioTrack.WRITE_BLOCKING)
+                            if (written < 0) {
+                                Log.w("SynchMirrorAudio", "TV AudioTrack.write error=$written")
+                                break
+                            }
+                            offset += written
+                            bytesWritten += written
+                        }
+                        if (!started && bytesWritten >= 16384) {
+                            track.play()
+                            started = true
+                            Log.d("SynchMirrorAudio", "TV AudioTrack started: rate=$sampleRate, ch=${state.mirrorAudioChannels}, playState=${track.playState}, url=$audioUrl")
+                        }
+                        val now = System.currentTimeMillis()
+                        if (now - lastDiagMs >= 2000L) {
+                            Log.d(
+                                "SynchMirrorAudio",
+                                "TV playback: playState=${track.playState}, bytesReceived=$bytesReceived, bytesWritten=$bytesWritten"
+                            )
+                            lastDiagMs = now
+                        }
                     }
-                } catch (_: Throwable) {
+                } catch (t: Throwable) {
+                    Log.w("SynchMirrorAudio", "TV audio stream error: ${t.message}")
                     delay(400)
                 } finally {
                     runCatching { track?.stop() }
